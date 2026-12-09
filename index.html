@@ -1,0 +1,4383 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+<title>三人麻雀 ＆ 四人麻雀 Ver.18</title>
+<script src="https://www.gstatic.com/firebasejs/10.12.2/firebase-app-compat.js"></script>
+<script src="https://www.gstatic.com/firebasejs/10.12.2/firebase-firestore-compat.js"></script>
+<style>
+  :root {
+    --table-bg: radial-gradient(circle at center, #558b2f 0%, #33691e 100%);
+    --panel-bg: rgba(255, 255, 255, 0.16);
+    --tile-back: linear-gradient(135deg, #ffd54f, #f57f17);
+    --tile-back-border: #fff59d;
+    --my-tile-w: 36px;
+    --my-tile-h: 50px;
+    --my-tile-fs: 31px;
+    --river-tile-w: 20px;
+    --river-tile-h: 27px;
+    --river-tile-fs: 18px;
+  }
+  body.size-sm {
+    --my-tile-w: min(6.2vw, 28px);
+    --my-tile-h: min(8.8vw, 40px);
+    --my-tile-fs: min(5.4vw, 24px);
+    --river-tile-w: 16px;
+    --river-tile-h: 22px;
+    --river-tile-fs: 14px;
+  }
+  body.size-md {
+    --my-tile-w: min(6.4vw, 37px);
+    --my-tile-h: min(9.0vw, 51px);
+    --my-tile-fs: min(5.6vw, 32px);
+    --river-tile-w: 20px;
+    --river-tile-h: 27px;
+    --river-tile-fs: 18px;
+  }
+  body.size-lg {
+    --my-tile-w: min(6.5vw, 46px);
+    --my-tile-h: min(9.1vw, 64px);
+    --my-tile-fs: min(5.7vw, 40px);
+    --river-tile-w: 25px;
+    --river-tile-h: 34px;
+    --river-tile-fs: 23px;
+  }
+
+  * { box-sizing: border-box; user-select: none; -webkit-user-select: none; }
+  input { user-select: text; -webkit-user-select: text; }
+  body {
+    margin: 0; padding: 5px; background: var(--table-bg); color: #fff;
+    font-family: -apple-system, BlinkMacSystemFont, "Hiragino Sans", "Yu Gothic", sans-serif;
+    display: flex; flex-direction: column; height: 100dvh; overflow: hidden;
+  }
+  .top-bar {
+    display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 4px;
+    background: rgba(0, 0, 0, 0.42); padding: 4px 8px; border-radius: 8px; font-size: 12px;
+  }
+  .dora-area {
+    display: flex; align-items: center; gap: 4px;
+    background: linear-gradient(135deg, rgba(255, 213, 79, 0.32), rgba(255, 111, 0, 0.32));
+    border: 1.5px solid #ffd54f; padding: 2px 7px; border-radius: 7px;
+    box-shadow: 0 0 10px rgba(255, 213, 79, 0.45);
+  }
+  .dora-area .tile { width: 20px; height: 26px; font-size: 17px; }
+  .timer-box {
+    background: #263238; border: 1px solid #ffd54f; color: #ffd54f;
+    padding: 2px 6px; border-radius: 6px; font-weight: bold; font-size: 11px; min-width: 82px; text-align: center;
+  }
+  .timer-box.using-bank { background: #e65100; border-color: #ffe082; color: #fff; }
+  .timer-box.urgent { background: #b71c1c; border-color: #ff8a80; color: #fff; animation: pulse 0.6s infinite; }
+
+  .board { flex: 1; display: flex; flex-direction: column; gap: 4px; margin-top: 4px; min-height: 0; }
+  .board.mode-3p .top-opponents { flex: 1.05; display: grid; grid-template-columns: 1fr 1fr; gap: 5px; min-height: 0; }
+  .board.mode-3p .mid-zone { flex: 1.0; display: flex; min-height: 0; }
+  .board.mode-3p .mid-zone > #panel-0 { flex: 1; }
+  .board.mode-4p .top-opponents { flex: 0.85; display: flex; justify-content: center; min-height: 0; }
+  .board.mode-4p .top-opponents > #panel-2 { width: min(100%, 540px); }
+  .board.mode-4p .mid-zone { flex: 1.25; display: grid; grid-template-columns: 1fr 1.15fr 1fr; gap: 4px; min-height: 0; }
+
+  .my-bottom-area {
+    flex: 0 0 auto; background: rgba(0,0,0,0.3); border-radius: 8px; padding: 4px 6px;
+    border: 1px solid rgba(255,255,255,0.18);
+  }
+
+  .panel {
+    background: var(--panel-bg); border-radius: 8px; padding: 4px 6px;
+    display: flex; flex-direction: column; justify-content: space-between; position: relative; min-height: 0;
+    border: 1px solid rgba(255,255,255,0.18); overflow: hidden;
+  }
+  .panel.active { outline: 2.5px solid #ffea00; background: rgba(255, 238, 88, 0.22); }
+  .panel.riichi-panel { box-shadow: inset 0 0 0 2px #ff5252; }
+  .p-header {
+    display: flex; justify-content: space-between; align-items: center; font-size: 11px; color: #fff; gap: 3px;
+    text-shadow: 0 1px 2px rgba(0,0,0,0.4); flex-wrap: wrap;
+  }
+  .player-name-btn {
+    cursor: pointer; text-decoration: underline dotted rgba(255,255,255,0.7);
+    padding: 0 2px; border-radius: 3px;
+  }
+  .player-name-btn:hover { background: rgba(255,255,255,0.2); }
+  .wind-tag { background: #1565c0; color: #fff; font-weight: bold; padding: 1px 4px; border-radius: 4px; font-size: 10px; }
+  .wind-tag.dealer { background: #ef6c00; }
+  .riichi-badge {
+    background: #e53935; color: #fff; font-weight: bold; font-size: 9px;
+    padding: 1px 4px; border-radius: 4px; animation: pulse 1.2s infinite;
+  }
+  .furiten-badge {
+    background: #6a1b9a; color: #fff; font-weight: bold; font-size: 9px;
+    padding: 1px 4px; border-radius: 4px; border: 1px solid #ea80fc;
+  }
+  .think-badge {
+    background: #ff6f00; color: #fff; font-weight: bold; font-size: 9.5px;
+    padding: 1px 5px; border-radius: 4px; border: 1px solid #ffe082;
+    animation: pulse 0.7s infinite;
+  }
+  .discard-type-badge { font-weight: bold; font-size: 9.5px; padding: 1px 5px; border-radius: 4px; }
+  .discard-type-badge.tedashi { background: #d84315; color: #fff; border: 1px solid #ffab91; }
+  .discard-type-badge.tsumogiri { background: rgba(38, 50, 56, 0.85); color: #cfd8dc; border: 1px solid rgba(255,255,255,0.25); }
+
+  .chat-bubble {
+    position: absolute; top: 24px; right: 6px; z-index: 12;
+    background: #fffde7; color: #111; border: 2px solid #ffb300;
+    border-radius: 10px; padding: 4px 8px; font-size: 11.5px; font-weight: bold;
+    box-shadow: 0 4px 12px rgba(0,0,0,0.45); max-width: 85%; word-break: break-word;
+    animation: popIn 0.2s ease-out;
+  }
+  @keyframes popIn { from { transform: scale(0.8); opacity: 0; } to { transform: scale(1); opacity: 1; } }
+  @keyframes pulse { 0%,100% { opacity: 1; } 50% { opacity: 0.6; } }
+  @keyframes doraShimmer {
+    0% { transform: translateX(-140%) rotate(25deg); }
+    45%, 100% { transform: translateX(180%) rotate(25deg); }
+  }
+  @keyframes doraGlowPulse {
+    0%, 100% { box-shadow: 0 2px 0 #d4af37, 0 0 6px rgba(255, 215, 0, 0.75), inset 0 0 0 1.5px #ffd700; }
+    50% { box-shadow: 0 2px 0 #ff8f00, 0 0 13px rgba(255, 234, 0, 1), inset 0 0 0 2px #ffea00; }
+  }
+
+  .cpu-hand-row { display: flex; align-items: center; gap: 1px; margin-top: 2px; min-height: 15px; overflow: hidden; }
+  .back-tile {
+    width: 10px; height: 14px; background: var(--tile-back);
+    border: 1px solid var(--tile-back-border); border-radius: 2px; flex-shrink: 0;
+    box-shadow: 0 1px 1px rgba(0,0,0,0.3);
+  }
+  .back-tile.drawn-back { margin-left: 3px; outline: 1px solid #fff; }
+  .river { display: flex; flex-wrap: wrap; gap: 2px; flex: 1; align-content: flex-start; margin-top: 2px; overflow-y: auto; }
+  .tile {
+    background: #ffffff; color: #111; border-radius: 4px;
+    display: inline-flex; align-items: center; justify-content: center;
+    box-shadow: 0 2px 0 #999; font-weight: bold; position: relative; overflow: hidden;
+  }
+  .tile.red { color: #c62828; }
+  .tile.green { color: #2e7d32; }
+  .tile.blue { color: #1565c0; }
+
+  .tile.dora-glow {
+    background: linear-gradient(145deg, #ffffff 30%, #fff8dc 75%, #ffe082 100%);
+    animation: doraGlowPulse 1.5s infinite ease-in-out;
+  }
+  .tile.dora-glow::before {
+    content: ''; position: absolute; top: -50%; left: 0; width: 45%; height: 200%;
+    background: linear-gradient(90deg, transparent, rgba(255, 255, 255, 0.9), rgba(255, 234, 0, 0.65), transparent);
+    animation: doraShimmer 2.4s infinite ease-in-out;
+    pointer-events: none;
+  }
+  .tile.dora-glow::after {
+    content: 'ドラ'; position: absolute; top: 1px; left: 2px;
+    font-size: 7px; color: #e65100; background: rgba(255, 248, 225, 0.92);
+    padding: 0 2px; border-radius: 2px; font-weight: 900; line-height: 1.1;
+  }
+  .tile.aka-dora {
+    background: #fff5f5;
+    box-shadow: 0 2px 0 #e53935, inset 0 0 0 1.5px #ff5252;
+  }
+  .tile.aka-dora::after {
+    content: '赤'; position: absolute; top: 1px; right: 2px; left: auto;
+    font-size: 7px; color: #d50000; background: transparent; padding: 0; font-weight: 900; line-height: 1;
+  }
+  .tile.aka-dora.dora-glow {
+    background: linear-gradient(145deg, #fff5f5 30%, #fff3e0 75%, #ffe082 100%);
+    animation: doraGlowPulse 1.5s infinite ease-in-out;
+  }
+  .tile.aka-dora.dora-glow::after {
+    content: '赤ドラ'; font-size: 6.5px; color: #d50000;
+    background: rgba(255, 248, 225, 0.9); padding: 0 1.5px; border-radius: 2px;
+  }
+  .river .tile.aka-dora::after, .sub-area .tile.aka-dora::after, .dora-area .tile.aka-dora::after, .all-hands-row .tile.aka-dora::after,
+  .river .tile.dora-glow::after, .sub-area .tile.dora-glow::after, .dora-area .tile.dora-glow::after, .all-hands-row .tile.dora-glow::after {
+    font-size: 5.5px; top: 0; right: 1px; left: auto;
+  }
+
+  .tile.riichi-tile { transform: rotate(90deg); margin: 0 3px; border: 1px solid #e53935; }
+  .tile.highlight-match {
+    background: #fff59d !important;
+    outline: 2px solid #ff6f00;
+    box-shadow: 0 0 8px #ffd54f;
+  }
+  .tile.win-highlight {
+    margin-left: 8px; outline: 2.5px solid #ff1744; background: #fffde7;
+    box-shadow: 0 0 10px rgba(255, 23, 68, 0.7); overflow: visible;
+  }
+  .win-tag {
+    position: absolute; top: -11px; left: 50%; transform: translateX(-50%);
+    background: #d50000; color: #fff; font-size: 9px; padding: 1px 4px; border-radius: 3px; white-space: nowrap; z-index: 2;
+  }
+  .river .tile { width: var(--river-tile-w); height: var(--river-tile-h); font-size: var(--river-tile-fs); }
+  .sub-area { display: flex; justify-content: space-between; align-items: center; gap: 3px; min-height: 22px; margin-top: 2px; }
+  .melds-box, .kita-box { display: flex; gap: 3px; align-items: center; flex-wrap: wrap; font-size: 10px; color: #fff59d; font-weight: bold; }
+
+  .meld-group {
+    display: inline-flex; gap: 1px; background: rgba(0,0,0,0.34);
+    padding: 2px 3px; border-radius: 4px; align-items: flex-end; position: relative;
+  }
+  .meld-badge {
+    font-size: 8px; line-height: 1; padding: 1px 3px; border-radius: 3px;
+    margin-right: 2px; font-weight: bold; align-self: center; white-space: nowrap;
+  }
+  .meld-badge.ankan { background: #37474f; color: #ffd54f; border: 1px solid #ffd54f; }
+  .meld-badge.daiminkan { background: #00838f; color: #fff; }
+  .meld-badge.kakan { background: #6a1b9a; color: #fff; }
+  .meld-badge.pon { background: #2e7d32; color: #fff; border: 1px solid #a5d6a7; }
+  .meld-badge.chi { background: #1565c0; color: #fff; border: 1px solid #90caf9; }
+
+  .sub-area .tile { width: 15px; height: 21px; font-size: 13px; box-shadow: 0 1px 0 #888; }
+  .meld-tile-back {
+    width: 15px; height: 21px; background: var(--tile-back);
+    border: 1px solid var(--tile-back-border); border-radius: 3px;
+    box-shadow: 0 1px 0 #888; flex-shrink: 0;
+  }
+  .meld-tile-called { transform: rotate(90deg); margin: 0 3px; outline: 1px solid #ffd54f; }
+  .kakan-stack { display: inline-flex; flex-direction: column; align-items: center; margin: 0 3px; gap: 1px; }
+  .kakan-stack .tile { width: 14px !important; height: 12px !important; font-size: 11px !important; transform: rotate(90deg); }
+  .modal-tiles .meld-tile-back, .all-hands-row .meld-tile-back { width: 20px; height: 27px; }
+
+  .auto-toggles-bar { display: flex; justify-content: flex-end; align-items: center; gap: 4px; flex-wrap: wrap; }
+  .toggle-chip {
+    font-size: 10.5px; padding: 3px 7px; border-radius: 12px;
+    background: rgba(255,255,255,0.14); color: #cfd8dc;
+    border: 1px solid rgba(255,255,255,0.28); box-shadow: none; font-weight: bold;
+  }
+  .toggle-chip.on { background: #00838f; color: #fff; border-color: #80deea; }
+  .toggle-chip.on.warn { background: #c62828; border-color: #ff8a80; }
+
+  .my-hand {
+    display: flex; flex-wrap: nowrap; justify-content: center; gap: 2px;
+    overflow-x: auto; padding: 9px 2px 3px; align-items: center;
+  }
+  .my-hand .tile {
+    width: var(--my-tile-w); height: var(--my-tile-h); font-size: var(--my-tile-fs);
+    cursor: pointer; flex-shrink: 0; transition: transform 0.12s, box-shadow 0.12s;
+  }
+  .my-hand .tile.drawn { margin-left: 6px; border: 2px solid #ffd54f; }
+  .my-hand .tile.dimmed { opacity: 0.42; }
+  .my-hand .tile.selected {
+    transform: translateY(-9px); outline: 2.5px solid #ffea00;
+    box-shadow: 0 6px 10px rgba(0,0,0,0.5); background: #fffde7;
+  }
+  .actions { display: flex; gap: 5px; justify-content: center; min-height: 30px; align-items: center; flex-wrap: wrap; }
+  .inspect-pill {
+    background: rgba(0,0,0,0.74); border: 1px solid #ffd54f; color: #fff;
+    padding: 3px 9px; border-radius: 16px; font-size: 11.5px; display: inline-flex; align-items: center; gap: 4px; flex-wrap: wrap;
+  }
+  .inspect-pill.riichi-wait-pill { background: rgba(136, 14, 79, 0.92); border: 1.5px solid #ff80ab; }
+  .inspect-pill .tile { width: 18px; height: 24px; font-size: 16px; box-shadow: 0 1px 0 #777; }
+
+  button {
+    background: #ffb300; color: #111; border: none; border-radius: 6px;
+    padding: 5px 10px; font-weight: bold; font-size: 12.5px; cursor: pointer;
+    box-shadow: 0 2px 0 #b27b00;
+  }
+  button:active { transform: translateY(2px); box-shadow: none; }
+  button.secondary { background: #eceff1; box-shadow: 0 2px 0 #90a4ae; }
+  button.win { background: #e53935; color: #fff; box-shadow: 0 2px 0 #8e0000; }
+  button.riichi-btn { background: #d81b60; color: #fff; box-shadow: 0 2px 0 #880e4f; }
+  button.call-btn { background: #00acc1; color: #fff; box-shadow: 0 2px 0 #006064; }
+  button.chi-btn { background: #1976d2; color: #fff; box-shadow: 0 2px 0 #0d47a1; display: inline-flex; align-items: center; gap: 3px; }
+  button.chi-btn .tile { width: 16px; height: 22px; font-size: 14px; box-shadow: none; }
+
+  .modal {
+    position: fixed; inset: 0; background: rgba(0,0,0,0.78);
+    display: none; align-items: center; justify-content: center; padding: 10px; z-index: 20;
+  }
+  .modal-card {
+    background: #2e7d32; border: 2px solid #ffd54f; border-radius: 12px;
+    padding: 14px; max-width: 540px; width: 100%; text-align: center; max-height: 92dvh; overflow-y: auto;
+    box-shadow: 0 8px 24px rgba(0,0,0,0.5);
+  }
+  .modal-tiles { display: flex; justify-content: center; gap: 3px; flex-wrap: wrap; margin: 14px 0 8px; align-items: center; }
+  .modal-tiles .tile { width: 27px; height: 37px; font-size: 24px; }
+  .yaku-list { text-align: left; background: rgba(0,0,0,0.28); padding: 10px 12px; border-radius: 8px; margin: 8px 0; font-size: 13px; line-height: 1.55; }
+  .all-hands-box {
+    text-align: left; background: rgba(0,0,0,0.32); padding: 8px 10px; border-radius: 8px; margin-top: 8px; font-size: 12px;
+  }
+  .all-hands-item { margin-bottom: 8px; padding-bottom: 6px; border-bottom: 1px solid rgba(255,255,255,0.15); }
+  .all-hands-item:last-child { margin-bottom: 0; padding-bottom: 0; border-bottom: none; }
+  .all-hands-row { display: flex; flex-wrap: wrap; gap: 2px; align-items: center; margin-top: 3px; }
+  .all-hands-row .tile { width: 19px; height: 26px; font-size: 17px; box-shadow: 0 1px 0 #777; }
+  .wait-badge {
+    display: inline-flex; align-items: center; gap: 2px; background: #1565c0; color: #fff;
+    padding: 1px 6px; border-radius: 4px; font-size: 11px; margin-left: 6px;
+  }
+  .wait-badge .tile { width: 17px; height: 23px; font-size: 15px; }
+  .mode-grid { display: grid; grid-template-columns: 1fr; gap: 6px; margin: 8px 0; }
+  .mode-btn { padding: 9px 12px; font-size: 14px; display: flex; justify-content: space-between; align-items: center; }
+  .setting-box {
+    background: rgba(0,0,0,0.26); padding: 8px 10px; border-radius: 8px; margin-bottom: 8px; font-size: 12px; text-align: left;
+  }
+  .cloud-box {
+    background: rgba(1, 87, 155, 0.42); border: 1.5px solid #4fc3f7;
+    padding: 9px 10px; border-radius: 8px; margin-bottom: 8px; font-size: 12px; text-align: left;
+  }
+  .cloud-inputs { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; margin: 6px 0; }
+  .cloud-inputs input {
+    width: 100%; padding: 6px 8px; border-radius: 6px; border: none; font-size: 13px; font-weight: bold; background: #fffde7; color: #111;
+  }
+  .rule-row { display: flex; justify-content: space-between; align-items: center; gap: 8px; padding: 2px 0; }
+  .name-input-row {
+    display: flex; align-items: center; justify-content: space-between; gap: 8px;
+    background: rgba(0,0,0,0.34); border: 1px solid #ffd54f; padding: 7px 10px; border-radius: 8px; margin-bottom: 8px;
+  }
+  input.name-input {
+    flex: 1; max-width: 190px; padding: 5px 9px; font-size: 14px; font-weight: bold;
+    border-radius: 6px; border: none; color: #111; background: #fffde7;
+  }
+  .swatch-row { display: flex; gap: 5px; margin-top: 5px; flex-wrap: wrap; }
+  .swatch-btn {
+    padding: 4px 8px; font-size: 11px; border-radius: 14px; border: 2px solid transparent; color: #fff; box-shadow: none;
+  }
+  .swatch-btn.active { border-color: #ffea00; transform: scale(1.04); }
+  .seg-grid-2 { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; margin-top: 5px; }
+  .seg-grid-3 { display: grid; grid-template-columns: repeat(3, 1fr); gap: 5px; margin-top: 5px; }
+  .cpu-diff-grid { display: grid; grid-template-columns: repeat(4, 1fr); gap: 5px; margin-top: 5px; }
+  .diff-btn {
+    padding: 7px 4px; font-size: 12px; border-radius: 8px; border: 2px solid transparent;
+    background: rgba(255,255,255,0.16); color: #fff; box-shadow: none; text-align: center;
+  }
+  .diff-btn.active { background: #ffb300; color: #111; border-color: #fff; }
+  .net-box {
+    background: rgba(0,0,0,0.34); border: 1px solid #80deea; padding: 10px; border-radius: 8px; margin-top: 8px; font-size: 12px;
+  }
+  input.room-input {
+    width: 110px; padding: 6px 8px; font-size: 16px; font-weight: bold; text-align: center;
+    border-radius: 6px; border: none; letter-spacing: 2px;
+  }
+  .lobby-roster {
+    background: rgba(0,0,0,0.32); border-radius: 6px; padding: 6px 8px; margin: 6px 0; text-align: left; line-height: 1.7;
+  }
+  .net-mode-row { display: flex; gap: 5px; justify-content: center; margin-bottom: 6px; }
+  .net-mode-btn {
+    flex: 1; padding: 5px; font-size: 12px; background: rgba(255,255,255,0.2); color: #fff; box-shadow: none; border: 1px solid transparent;
+  }
+  .net-mode-btn.active { background: #ffb300; color: #111; border-color: #fff; }
+  .stat-grid { display: grid; grid-template-columns: repeat(2, 1fr); gap: 8px; margin: 10px 0; }
+  .stat-card { background: rgba(0,0,0,0.32); padding: 8px; border-radius: 8px; border: 1px solid rgba(255,255,255,0.15); }
+  .stat-val { font-size: 18px; font-weight: bold; color: #ffd54f; margin-top: 2px; }
+
+  .friend-card {
+    background: rgba(0,0,0,0.32); border: 1px solid rgba(255,255,255,0.2);
+    border-radius: 8px; padding: 8px; margin-bottom: 7px; text-align: left; font-size: 12px;
+  }
+  .chat-log-box {
+    background: rgba(0,0,0,0.42); border: 1px solid rgba(255,255,255,0.2);
+    border-radius: 8px; padding: 8px; height: 180px; overflow-y: auto;
+    text-align: left; font-size: 12.5px; line-height: 1.5; margin: 6px 0;
+  }
+  .chat-msg { margin-bottom: 5px; padding: 4px 7px; border-radius: 6px; background: rgba(255,255,255,0.12); }
+  .chat-msg.mine { background: rgba(0, 172, 193, 0.35); border-left: 3px solid #80deea; }
+  .stamp-grid { display: flex; flex-wrap: wrap; gap: 4px; margin: 6px 0; justify-content: center; }
+  .stamp-btn {
+    padding: 4px 7px; font-size: 11px; background: rgba(255,255,255,0.18);
+    color: #fff; box-shadow: none; border: 1px solid rgba(255,255,255,0.3); border-radius: 12px;
+  }
+  .chat-input-row { display: flex; gap: 5px; margin-top: 6px; }
+  .chat-input-row input {
+    flex: 1; padding: 6px 8px; border-radius: 6px; border: none; font-size: 13px;
+  }
+
+  .help-tabs { display: flex; gap: 5px; margin-bottom: 8px; }
+  .help-tab-btn {
+    flex: 1; padding: 7px 4px; font-size: 11.5px;
+    background: rgba(255,255,255,0.16); color: #fff; box-shadow: none;
+    border: 1px solid rgba(255,255,255,0.25); border-radius: 8px;
+  }
+  .help-tab-btn.active { background: #ffb300; color: #111; border-color: #fff; }
+  .han-section-title {
+    background: rgba(255, 213, 79, 0.22); border-left: 4px solid #ffd54f;
+    color: #ffd54f; font-weight: bold; padding: 3px 8px; margin: 10px 0 5px;
+    border-radius: 0 4px 4px 0; font-size: 13px;
+  }
+  .han-section-title:first-child { margin-top: 0; }
+  .yaku-entry { padding: 4px 0; border-bottom: 1px solid rgba(255,255,255,0.12); }
+  .yaku-entry:last-child { border-bottom: none; }
+  .yaku-tag {
+    display: inline-block; font-size: 10px; padding: 1px 5px; border-radius: 4px;
+    margin-left: 4px; font-weight: bold; vertical-align: middle;
+  }
+  .yaku-tag.menzen { background: #d81b60; color: #fff; }
+  .yaku-tag.open-ok { background: #00838f; color: #fff; }
+  .yaku-tag.yakuman { background: #ff6f00; color: #fff; }
+  .help-card-box {
+    background: rgba(0,0,0,0.28); border-radius: 8px; padding: 9px 11px;
+    margin-bottom: 8px; font-size: 12.5px; line-height: 1.6; text-align: left;
+  }
+  .help-card-box h4 { margin: 0 0 5px; color: #80deea; font-size: 13.5px; }
+  .suit-sample-row { display: flex; align-items: center; gap: 3px; flex-wrap: wrap; margin: 3px 0 6px; }
+  .suit-sample-row .tile { width: 22px; height: 30px; font-size: 20px; box-shadow: 0 1px 0 #777; }
+</style>
+</head>
+<body class="size-md">
+
+<div class="top-bar">
+  <div>
+    <span id="mode-badge" style="background:#ef6c00;padding:1px 5px;border-radius:4px;font-weight:bold;margin-right:3px;">三麻</span>
+    <b id="round-info">東1局</b>
+    <span id="honba-info" style="color:#81d4fa;margin-left:3px;">0本場</span>
+    <span id="kyotaku-info" style="color:#ffd54f;margin-left:4px;">供託:0</span>
+    <span id="net-badge" style="display:none;background:#00838f;padding:1px 5px;border-radius:4px;margin-left:4px;">通信中</span>
+  </div>
+  <div class="dora-area">
+    <span style="font-weight:bold;color:#ffe082;">✨ドラ表示:</span>
+    <div id="dora-indicators" style="display:flex;gap:3px;"></div>
+  </div>
+  <div class="timer-box" id="timer-box">待機中</div>
+  <div style="display:flex;align-items:center;gap:4px;flex-wrap:wrap;">
+    <span id="wall-info">残:66</span>
+    <button id="game-chat-btn" class="call-btn" style="display:none;padding:2px 6px;font-size:11px;" onclick="openGameChatModal()">💬チャット</button>
+    <button id="speed-cycle-btn" class="secondary" style="padding:2px 6px;font-size:11px;" onclick="cycleAiSpeed()" title="AIの考える速さ切替">🤔標準</button>
+    <button id="size-cycle-btn" class="secondary" style="padding:2px 6px;font-size:11px;" onclick="cycleDisplaySize()" title="画面サイズ切替">📐標準</button>
+    <button id="mute-btn" class="secondary" style="padding:2px 6px;font-size:11px;" onclick="toggleMute()">🔊</button>
+    <button class="secondary" style="padding:2px 6px;font-size:11px;" onclick="openHelpModal('beginner')">役/ヘルプ</button>
+    <button class="secondary" style="padding:2px 6px;font-size:11px;" onclick="openStartMenu()">設定/終了</button>
+  </div>
+</div>
+
+<div class="board mode-3p" id="game-board">
+  <div class="top-opponents" id="top-opponents">
+    <div class="panel" id="panel-2">
+      <div class="p-header">
+        <span><span id="wind-badge-2" class="wind-tag">西家</span> <span id="name-2" class="player-name-btn" onclick="openPlayerProfileModal(2)">CPU2</span> <b id="score-2">35000</b></span>
+        <span style="display:inline-flex;align-items:center;gap:3px;">
+          <span id="think-badge-2" class="think-badge" style="display:none;">🤔 思考中…</span>
+          <span id="disc-badge-2" class="discard-type-badge" style="display:none;"></span>
+          <span id="riichi-badge-2" class="riichi-badge" style="display:none;">リーチ中</span>
+        </span>
+      </div>
+      <div class="cpu-hand-row" id="cpu-hand-2"></div>
+      <div class="river" id="river-2"></div>
+      <div class="sub-area">
+        <div class="melds-box" id="melds-2"></div>
+        <div class="kita-box" id="kita-2"></div>
+      </div>
+    </div>
+
+    <div class="panel" id="panel-1">
+      <div class="p-header">
+        <span><span id="wind-badge-1" class="wind-tag">南家</span> <span id="name-1" class="player-name-btn" onclick="openPlayerProfileModal(1)">CPU1</span> <b id="score-1">35000</b></span>
+        <span style="display:inline-flex;align-items:center;gap:3px;">
+          <span id="think-badge-1" class="think-badge" style="display:none;">🤔 思考中…</span>
+          <span id="disc-badge-1" class="discard-type-badge" style="display:none;"></span>
+          <span id="riichi-badge-1" class="riichi-badge" style="display:none;">リーチ中</span>
+        </span>
+      </div>
+      <div class="cpu-hand-row" id="cpu-hand-1"></div>
+      <div class="river" id="river-1"></div>
+      <div class="sub-area">
+        <div class="melds-box" id="melds-1"></div>
+        <div class="kita-box" id="kita-1"></div>
+      </div>
+    </div>
+  </div>
+
+  <div class="mid-zone" id="mid-zone">
+    <div class="panel" id="panel-3" style="display:none;">
+      <div class="p-header">
+        <span><span id="wind-badge-3" class="wind-tag">北家</span> <span id="name-3" class="player-name-btn" onclick="openPlayerProfileModal(3)">CPU3</span> <b id="score-3">25000</b></span>
+        <span style="display:inline-flex;align-items:center;gap:3px;">
+          <span id="think-badge-3" class="think-badge" style="display:none;">🤔 思考中…</span>
+          <span id="disc-badge-3" class="discard-type-badge" style="display:none;"></span>
+          <span id="riichi-badge-3" class="riichi-badge" style="display:none;">リーチ中</span>
+        </span>
+      </div>
+      <div class="cpu-hand-row" id="cpu-hand-3"></div>
+      <div class="river" id="river-3"></div>
+      <div class="sub-area">
+        <div class="melds-box" id="melds-3"></div>
+        <div class="kita-box" id="kita-3"></div>
+      </div>
+    </div>
+
+    <div class="panel" id="panel-0">
+      <div class="p-header">
+        <span>
+          <span id="wind-badge-0" class="wind-tag">東家</span>
+          <span id="name-0" class="player-name-btn" onclick="openPlayerProfileModal(0)">あなた</span>
+          <b id="score-0">35000</b>
+          <span id="furiten-badge-0" class="furiten-badge" style="display:none;margin-left:3px;">フリテン</span>
+        </span>
+        <span id="riichi-badge-0" class="riichi-badge" style="display:none;">リーチ中</span>
+      </div>
+      <div class="river" id="river-0"></div>
+      <div class="sub-area">
+        <div class="melds-box" id="melds-0"></div>
+        <div class="kita-box" id="kita-0"></div>
+      </div>
+    </div>
+  </div>
+
+  <div class="my-bottom-area">
+    <div style="display:flex;justify-content:space-between;align-items:center;gap:4px;flex-wrap:wrap;">
+      <div class="actions" id="action-bar" style="flex:1;justify-content:flex-start;"></div>
+      <div class="auto-toggles-bar">
+        <button id="btn-auto-win" class="toggle-chip" onclick="toggleAutoFlag('win')">自動和了:OFF</button>
+        <button id="btn-auto-tsumogiri" class="toggle-chip" onclick="toggleAutoFlag('tsumogiri')">ツモ切り:OFF</button>
+        <button id="btn-auto-nocall" class="toggle-chip" onclick="toggleAutoFlag('nocall')">鳴きなし:OFF</button>
+      </div>
+    </div>
+    <div class="my-hand" id="my-hand"></div>
+  </div>
+</div>
+
+<!-- 局結果・最終結果モーダル -->
+<div class="modal" id="modal">
+  <div class="modal-card">
+    <h3 id="modal-title" style="margin:0 0 6px;color:#ffd54f;"></h3>
+    <div id="modal-ura" style="font-size:12px;color:#ffe082;"></div>
+    <div class="modal-tiles" id="modal-tiles"></div>
+    <div id="modal-body" class="yaku-list"></div>
+    <div id="modal-score" style="font-size:16px;font-weight:bold;color:#ffd54f;"></div>
+    <div id="modal-all-hands" class="all-hands-box" style="display:none;"></div>
+    <button id="modal-next-btn" onclick="onNextRoundClick()" style="margin-top:10px;width:100%;">次の局へ</button>
+  </div>
+</div>
+
+<!-- プレイヤー戦績・最高アガリ手牌＆フレンド登録モーダル -->
+<div class="modal" id="profile-modal" style="z-index:38;">
+  <div class="modal-card">
+    <h3 id="profile-modal-title" style="margin:0 0 8px;color:#ffd54f;">プレイヤー情報</h3>
+    <div id="profile-modal-body"></div>
+    <button onclick="document.getElementById('profile-modal').style.display='none'" style="width:100%;margin-top:10px;">閉じる</button>
+  </div>
+</div>
+
+<!-- フレンド一覧＆オフライン対応クラウドチャットモーダル -->
+<div class="modal" id="friends-modal" style="z-index:37;">
+  <div class="modal-card">
+    <h3 style="margin:0 0 6px;color:#ffd54f;">👥 フレンド一覧 ＆ クラウドチャット</h3>
+    <div id="my-friend-id-bar" style="font-size:11.5px;background:rgba(0,0,0,0.34);padding:5px 8px;border-radius:6px;margin-bottom:6px;color:#80deea;"></div>
+    <div style="display:flex;gap:5px;margin-bottom:8px;">
+      <input type="text" id="add-friend-id-input" maxlength="20" placeholder="友達のIDを入力して直接追加" style="flex:1;padding:6px 8px;border-radius:6px;border:none;font-size:12.5px;">
+      <button class="call-btn" onclick="addFriendByDirectId()">ID検索で追加</button>
+    </div>
+    <div id="friends-list-area" style="max-height:36dvh;overflow-y:auto;"></div>
+    <div id="friend-chat-panel" style="display:none;margin-top:8px;border-top:1px solid rgba(255,255,255,0.25);padding-top:8px;">
+      <div style="display:flex;justify-content:space-between;align-items:center;">
+        <b id="friend-chat-target-name" style="color:#ffd54f;font-size:13px;">チャット</b>
+        <button id="friend-invite-btn" class="call-btn" style="padding:3px 8px;font-size:11px;" onclick="sendRoomInviteToFriend()">🀄 部屋に招待する</button>
+      </div>
+      <div class="chat-log-box" id="friend-chat-log"></div>
+      <div class="stamp-grid">
+        <button class="stamp-btn" onclick="sendFriendChatMsg('今から麻雀やろう！')">🀄 今からやろう！</button>
+        <button class="stamp-btn" onclick="sendFriendChatMsg('よろしく！')">👋 よろしく！</button>
+        <button class="stamp-btn" onclick="sendFriendChatMsg('OK！すぐ行く！')">👍 OK！すぐ行く！</button>
+        <button class="stamp-btn" onclick="sendFriendChatMsg('もう1半荘いける？')">🔥 もう1回！</button>
+      </div>
+      <div class="chat-input-row">
+        <input type="text" id="friend-chat-input" maxlength="80" placeholder="相手がオフラインでもメッセージが届きます" onkeydown="if(event.key==='Enter')sendFriendChatMsg()">
+        <button onclick="sendFriendChatMsg()">送信</button>
+      </div>
+    </div>
+    <button onclick="closeFriendsModal()" style="width:100%;margin-top:10px;">閉じる</button>
+  </div>
+</div>
+
+<!-- 対局中リアルタイムチャットモーダル -->
+<div class="modal" id="game-chat-modal" style="z-index:36;">
+  <div class="modal-card">
+    <h3 style="margin:0 0 6px;color:#ffd54f;">💬 対局中チャット（全員に送信）</h3>
+    <div class="chat-log-box" id="game-chat-log"></div>
+    <div class="stamp-grid">
+      <button class="stamp-btn" onclick="sendInGameChat('よろしくお願いします！')">👋 よろしく！</button>
+      <button class="stamp-btn" onclick="sendInGameChat('ナイスアガリ！👏')">👏 ナイス！</button>
+      <button class="stamp-btn" onclick="sendInGameChat('リーチきたー！😱')">😱 リーチきた！</button>
+      <button class="stamp-btn" onclick="sendInGameChat('あぶないあぶない…💦')">💦 あぶない！</button>
+      <button class="stamp-btn" onclick="sendInGameChat('ドンマイ！')">✨ ドンマイ！</button>
+      <button class="stamp-btn" onclick="sendInGameChat('ありがとうございました！')">🙇 ありがとう！</button>
+    </div>
+    <div class="chat-input-row">
+      <input type="text" id="game-chat-input" maxlength="50" placeholder="メッセージを入力..." onkeydown="if(event.key==='Enter')sendInGameChat()">
+      <button onclick="sendInGameChat()">送信</button>
+    </div>
+    <button onclick="document.getElementById('game-chat-modal').style.display='none'" style="width:100%;margin-top:8px;">閉じる</button>
+  </div>
+</div>
+
+<!-- 初心者ヘルプ・役一覧モーダル -->
+<div class="modal" id="help-modal" style="z-index:35;">
+  <div class="modal-card" style="text-align:left;">
+    <h3 style="margin:0 0 8px;color:#ffd54f;text-align:center;">📖 初心者ヘルプ ＆ 役一覧</h3>
+    <div class="help-tabs">
+      <button id="tab-btn-beginner" class="help-tab-btn active" onclick="switchHelpTab('beginner')">🔰 基本ルール</button>
+      <button id="tab-btn-yaku" class="help-tab-btn" onclick="switchHelpTab('yaku')">📜 役一覧(1飜〜役満)</button>
+      <button id="tab-btn-sanma" class="help-tab-btn" onclick="switchHelpTab('sanma')">🀄 三麻・四麻の違い</button>
+    </div>
+
+    <div id="help-tab-beginner" style="max-height:64dvh;overflow-y:auto;padding-right:2px;">
+      <div class="help-card-box">
+        <h4>① 麻雀の牌（パイ）の種類をおぼえよう！</h4>
+        麻雀の牌は大きく分けて<b>「3種類の数字牌（数牌）」</b>と<b>「字牌（ツーパイ）」</b>の4グループがあります。<br><br>
+        <b>1. 萬子（マンズ）</b>：漢数字の「一〜九」と「萬」が書かれた牌（1〜9の数字牌）
+        <div class="suit-sample-row">
+          <span class="tile red">🀇</span><span class="tile red">🀈</span><span class="tile red">🀉</span><span class="tile red">🀊</span><span class="tile red aka-dora">🀋</span><span class="tile red">🀌</span><span class="tile red">🀍</span><span class="tile red">🀎</span><span class="tile red">🀏</span>
+          <span style="font-size:11px;color:#ffe082;">（※三麻では一萬と九萬のみ使用）</span>
+        </div>
+        <b>2. 筒子（ピンズ）</b>：丸い玉の数（1〜9）で表す数字牌
+        <div class="suit-sample-row">
+          <span class="tile blue">🀙</span><span class="tile blue">🀚</span><span class="tile blue">🀛</span><span class="tile blue">🀜</span><span class="tile red aka-dora">🀝</span><span class="tile blue">🀞</span><span class="tile blue">🀟</span><span class="tile blue">🀠</span><span class="tile blue">🀡</span>
+        </div>
+        <b>3. 索子（ソウズ）</b>：竹の棒の数（1〜9）で表す数字牌（※1索は鳥の絵柄）
+        <div class="suit-sample-row">
+          <span class="tile green">🀐</span><span class="tile green">🀑</span><span class="tile green">🀒</span><span class="tile green">🀓</span><span class="tile red aka-dora">🀔</span><span class="tile green">🀕</span><span class="tile green">🀖</span><span class="tile green">🀗</span><span class="tile green">🀘</span>
+        </div>
+        <b>4. 字牌（ツーパイ）</b>：数字ではなく漢字の牌（連番にはできず、同じ牌を3枚・2枚で集めます）
+        <div class="suit-sample-row">
+          <span class="tile">🀀</span><span class="tile">🀁</span><span class="tile">🀂</span><span class="tile">🀃</span>
+          <span style="font-size:11px;margin-right:6px;">風牌（東南西北）</span>
+          <span class="tile blue">🀆</span><span class="tile green">🀅</span><span class="tile red">🀄</span>
+          <span style="font-size:11px;">三元牌（白發中）</span>
+        </div>
+      </div>
+
+      <div class="help-card-box">
+        <h4>② 麻雀のゴール（アガリの基本形）</h4>
+        手牌13枚＋ツモ牌（または相手の捨て牌）1枚の<b>合計14枚</b>で、<br>
+        <b>「3枚組（面子）× 4つ」＋「同じ牌2枚（雀頭・アタマ）× 1つ」</b>を完成させ、かつ<b>「1飜（ハン）以上の役」</b>があればアガリ（和了）です！<br>
+        <span style="color:#ffd54f;">※3枚組の作り方：</span><br>
+        ・<b>順子（シュンツ）</b>：同じ種類の数字3連続（例：<span style="background:#fff;color:#1565c0;padding:0 2px;border-radius:2px;">🀚🀛🀜</span>）<br>
+        ・<b>刻子（コーツ）</b>：まったく同じ牌3枚（例：<span style="background:#fff;color:#c62828;padding:0 2px;border-radius:2px;">🀄🀄🀄</span>）<br>
+        <span style="font-size:11px;color:#cfd8dc;">※例外として「七対子（2枚組×7）」や「国士無双」という特別な形もあります。</span>
+      </div>
+
+      <div class="help-card-box">
+        <h4>③「手出し」と「ツモ切り」で相手のテンパイを読むコツ</h4>
+        ・<b>ツモ切り</b>：今引いた牌をそのまま捨てること。手牌が進んでいないか、すでにテンパイしているサインです。<br>
+        ・<b>手出し</b>：手牌の中から選んで捨てること。手牌が入れ替わった証拠で、<b>リーチ宣言牌の手出し</b>や<b>長考（思考中…）の後の手出し</b>は、その周辺の牌が待ちになっている大ヒントになります！
+      </div>
+
+      <div class="help-card-box">
+        <h4>④ 初心者が最初に狙いやすいおすすめ役</h4>
+        ・<b>リーチ（立直）</b>：1回も鳴かずにテンパイしたら「リーチ」ボタンを押して宣言！どんな形でも1飜つきます。<br>
+        ・<b>役牌（ヤクハイ）</b>：白・發・中・場風（東など）・自風（自分の席の風）を3枚集めるだけ。鳴いてもOK！<br>
+        ・<b>タンヤオ（断么九）</b>：1・9・字牌を1枚も使わず、2〜8の数字牌だけでそろえる役。
+      </div>
+    </div>
+
+    <div id="help-tab-yaku" style="display:none;max-height:64dvh;overflow-y:auto;padding-right:2px;">
+      <div class="yaku-list" style="font-size:12px;margin:0;">
+        <div style="font-size:11px;color:#ffe082;margin-bottom:6px;">
+          ※飜数が高いほど高得点！13飜以上になると<b>数え役満</b>になります。
+        </div>
+        <div class="han-section-title">【1飜（イーハン）の役】</div>
+        <div class="yaku-entry"><b>立直（リーチ）</b><span class="yaku-tag menzen">門前のみ</span><br>門前（鳴きなし）でテンパイし、1000点を供託してリーチ宣言をしてアガる。</div>
+        <div class="yaku-entry"><b>一発（イッパツ）</b><span class="yaku-tag menzen">門前のみ</span><br>リーチ宣言後、誰も鳴きや北抜きをしないまま1巡以内にアガる。</div>
+        <div class="yaku-entry"><b>門前清自摸和（メンゼンツモ）</b><span class="yaku-tag menzen">門前のみ</span><br>一度も鳴かずに自分のツモでアガる。</div>
+        <div class="yaku-entry"><b>断么九（タンヤオ）</b><span class="yaku-tag open-ok">鳴きOK</span><br>1・9・字牌を一切使わず、2〜8の数字牌のみで手牌を完成させる。</div>
+        <div class="yaku-entry"><b>平和（ピンフ）</b><span class="yaku-tag menzen">門前のみ</span><br>4組すべて順子（数字の連番）＋アタマが役牌以外＋両面待ちでアガる。</div>
+        <div class="yaku-entry"><b>一盃口（イーペーコー）</b><span class="yaku-tag menzen">門前のみ</span><br>同じ種類の同じ数字の順子を2組そろえる（例：🀚🀛🀜 🀚🀛🀜）。</div>
+        <div class="yaku-entry"><b>役牌（白・發・中・場風・自風）</b><span class="yaku-tag open-ok">鳴きOK</span><br>三元牌（白・發・中）、または現在の場風・自分の席の風の牌を3枚そろえる。</div>
+        <div class="yaku-entry"><b>嶺上開花（リンシャンカイホウ）</b><span class="yaku-tag open-ok">鳴きOK</span><br>カン、または「北抜き」をした直後に引いた補充牌（嶺上牌）でツモアガる。</div>
+        <div class="yaku-entry"><b>槍槓（チャンカン）</b><span class="yaku-tag open-ok">鳴きOK</span><br>他家が「加槓（ポンした牌に4枚目を追加）」した牌でロンアガりする。</div>
+        <div class="yaku-entry"><b>海底摸月 / 河底撈魚</b><span class="yaku-tag open-ok">鳴きOK</span><br>その局の最後の1牌をツモってアガる（海底）、または最後の捨て牌でロンする（河底）。</div>
+
+        <div class="han-section-title">【2飜（リャンハン）の役】</div>
+        <div class="yaku-entry"><b>ダブル立直</b><span class="yaku-tag menzen">門前のみ</span><br>誰の鳴きや北抜きもない第1打目でリーチを宣言してアガる。</div>
+        <div class="yaku-entry"><b>七対子（チートイツ）</b><span class="yaku-tag menzen">門前のみ</span><br>同じ牌2枚組（対子）を7種類集める特殊なアガリ形。</div>
+        <div class="yaku-entry"><b>対々和（トイトイホー）</b><span class="yaku-tag open-ok">鳴きOK</span><br>4つの面子をすべて3枚組（刻子・槓子）でそろえる。</div>
+        <div class="yaku-entry"><b>三暗刻（サンアンコウ）</b><span class="yaku-tag open-ok">鳴きOK</span><br>ポンせずに自力で集めた3枚組（暗刻）を3つ作る（残り1面子は鳴きOK）。</div>
+        <div class="yaku-entry"><b>三色同順（サンショクドウジュン）</b><span class="yaku-tag open-ok">四麻専用(鳴き1飜)</span><br>萬子・筒子・索子の3種類で同じ数字の並び（例：123・123・123）を作る。</div>
+        <div class="yaku-entry"><b>三色同刻（サンショクドウコウ）</b><span class="yaku-tag open-ok">鳴きOK</span><br>萬子・筒子・索子の3種類で同じ数字の刻子（3枚組）を作る。</div>
+        <div class="yaku-entry"><b>三槓子（サンカンツ）</b><span class="yaku-tag open-ok">鳴きOK</span><br>1人でカンを3回行ってアガる。</div>
+        <div class="yaku-entry"><b>混全帯么九（チャンタ）</b><span class="yaku-tag open-ok">鳴きOK(鳴き1飜)</span><br>すべての面子とアタマに「1・9・字牌」が絡む形（順子あり）。</div>
+        <div class="yaku-entry"><b>混老頭（ホンロウトウ）</b><span class="yaku-tag open-ok">鳴きOK</span><br>手牌すべてを「1・9・字牌」だけでそろえる。</div>
+        <div class="yaku-entry"><b>小三元（ショウサンゲン）</b><span class="yaku-tag open-ok">鳴きOK</span><br>白・發・中のうち2つを3枚組、残り1つを2枚（アタマ）にする。</div>
+        <div class="yaku-entry"><b>一気通貫（イッキツウカン）</b><span class="yaku-tag open-ok">鳴きOK(鳴き1飜)</span><br>同じ種類（萬子・筒子・索子のどれか）で「123・456・789」をすべてそろえる。</div>
+
+        <div class="han-section-title">【3飜・6飜の役】</div>
+        <div class="yaku-entry"><b>混一色（ホンイツ）〈3飜〉</b><span class="yaku-tag open-ok">鳴きOK(鳴き2飜)</span><br>1種類の数字牌（萬子・筒子・索子のどれか）と字牌だけでそろえる。</div>
+        <div class="yaku-entry"><b>純全帯么九（ジュンチャン）〈3飜〉</b><span class="yaku-tag open-ok">鳴きOK(鳴き2飜)</span><br>字牌を使わず、すべての面子とアタマに「1または9」が絡む形。</div>
+        <div class="yaku-entry"><b>二盃口（リャンペーコー）〈3飜〉</b><span class="yaku-tag menzen">門前のみ</span><br>一盃口（同じ順子2組）を2セット作る。</div>
+        <div class="yaku-entry"><b>清一色（チンイツ）〈6飜〉</b><span class="yaku-tag open-ok">鳴きOK(鳴き5飜)</span><br>字牌も一切使わず、1種類の数字牌（萬子・筒子・索子のどれか1色）だけでそろえる。</div>
+
+        <div class="han-section-title">【通常役満・ダブル役満】</div>
+        <div class="yaku-entry"><b>天和 / 地和 / 人和</b><span class="yaku-tag yakuman">役満</span><br>親の配牌ツモ(天和)、子の第1ツモ(地和)、子の第1打前のロン(人和)。</div>
+        <div class="yaku-entry"><b>国士無双（十三面待ちはダブル）</b><span class="yaku-tag yakuman">役満</span><br>1・9・字牌の全13種類を1枚ずつ＋どれか1枚を2枚にする。</div>
+        <div class="yaku-entry"><b>四暗刻（単騎待ちはダブル）</b><span class="yaku-tag yakuman">役満</span><br>鳴かずに暗刻を4つ作る。</div>
+        <div class="yaku-entry"><b>大三元</b><span class="yaku-tag yakuman">役満</span><br>白・發・中の3種類すべてを3枚組（刻子・槓子）にする。</div>
+        <div class="yaku-entry"><b>小四喜 / 大四喜（ダブル）</b><span class="yaku-tag yakuman">役満</span><br>東・南・西・北のうち3種刻子＋1種アタマ(小四喜)、4種すべて刻子(大四喜)。</div>
+        <div class="yaku-entry"><b>字一色（ツーイーソー）</b><span class="yaku-tag yakuman">役満</span><br>字牌（東南西北白發中）だけで手牌を完成させる。</div>
+        <div class="yaku-entry"><b>緑一色（リューイーソー）</b><span class="yaku-tag yakuman">役満</span><br>緑色の牌（索子の2・3・4・6・8と發）だけで完成させる。</div>
+        <div class="yaku-entry"><b>清老頭（チンロウトウ）</b><span class="yaku-tag yakuman">役満</span><br>1と9の数字牌（老頭牌）だけで完成させる。</div>
+        <div class="yaku-entry"><b>九蓮宝燈（純正はダブル）</b><span class="yaku-tag yakuman">役満</span><br>門前で同じ数字牌の「1112345678999＋どれか1枚」を作る。</div>
+        <div class="yaku-entry"><b>四槓子（スーカンツ）</b><span class="yaku-tag yakuman">役満</span><br>1人でカンを4回行ってアガる。</div>
+
+        <div class="han-section-title">【採用ローカル役満（設定ON時）】</div>
+        <div class="yaku-entry"><b>大車輪 / 大竹林 / 大数隣</b><span class="yaku-tag yakuman">ローカル役満</span><br>門前で筒子・索子・萬子のどれか1色で2〜8を2枚ずつ（七対子形）。</div>
+        <div class="yaku-entry"><b>紅孔雀</b><span class="yaku-tag yakuman">ローカル役満</span><br>索子の1・5・7・9と中のみで構成。</div>
+        <div class="yaku-entry"><b>万緑一色</b><span class="yaku-tag yakuman">ローカル役満</span><br>發を使わず索子の2・3・4・6・8のみで構成。</div>
+        <div class="yaku-entry"><b>東北新幹線</b><span class="yaku-tag yakuman">ローカル役満</span><br>東と北の刻子＋筒子1〜9の一気通貫。</div>
+      </div>
+    </div>
+
+    <div id="help-tab-sanma" style="display:none;max-height:64dvh;overflow-y:auto;padding-right:2px;">
+      <div class="yaku-list" style="font-size:12px;margin:0;">
+        <b style="color:#80deea;">【三人麻雀（サンマ）と四人麻雀（ヨンマ）の違い】</b><br>
+        ・<b>使用牌と持ち点</b>：<br>
+        　- <b>三麻</b>：萬子の2〜8を抜いた<b>108枚</b>を使用。初期持ち点<b>35,000点</b>（40,000点未満で西入）。<br>
+        　- <b>四麻</b>：萬子1〜9を含む<b>全136枚</b>を使用。初期持ち点<b>25,000点</b>（30,000点未満で西入）。<br>
+        ・<b>チー（吃）</b>：<br>
+        　- <b>三麻</b>：チーはありません（ポン・カンのみ）。<br>
+        　- <b>四麻</b>：左隣（上家）の捨て牌から数字3連続の「チー」ができます。<br>
+        ・<b>北（ペー）の扱い</b>：<br>
+        　- <b>三麻</b>：「北抜きドラ」として手牌の外へ抜き、ドラ＋1飜＆1枚補充できます（他家の北抜きへロン可）。<br>
+        　- <b>四麻</b>：北抜きはなく、通常の風牌（東・南・西・北）として扱います。<br>
+        ・<b>ツモ時の点数支払い</b>：<br>
+        　- <b>三麻</b>：残り2人で折半して支払います。<br>
+        　- <b>四麻</b>：親のツモは子3人が均等払い、子のツモは親が半分・残り子2人が1/4ずつ支払います。<br><br>
+        <b style="color:#ffd54f;">【共通の公式ルール】</b><br>
+        ・<b>トビ（箱下）終了</b>：誰かの持ち点が0点未満になった瞬間に即終局します。<br>
+        ・<b>フリテン（3種）</b>：現物フリテン・同巡内フリテン・リーチ後フリテンはロン不可です。<br>
+        ・<b>途中流局</b>：九種九牌・四槓散了（および四麻の四風連打・四家立直）に対応しています。
+      </div>
+    </div>
+
+    <button onclick="document.getElementById('help-modal').style.display='none'" style="width:100%;margin-top:8px;">閉じる</button>
+  </div>
+</div>
+
+<!-- 戦績モーダル -->
+<div class="modal" id="stats-modal" style="z-index:35;">
+  <div class="modal-card">
+    <h3 style="margin:0 0 8px;color:#ffd54f;">📊 あなたの通算戦績 ＆ 最高アガリ</h3>
+    <div id="stats-content"></div>
+    <div style="display:flex;gap:8px;margin-top:10px;">
+      <button class="secondary" style="flex:1;" onclick="resetPlayerStats()">戦績リセット</button>
+      <button style="flex:1;" onclick="document.getElementById('stats-modal').style.display='none'">閉じる</button>
+    </div>
+  </div>
+</div>
+
+<!-- スタートメニュー -->
+<div class="modal" id="start-modal" style="display:flex;">
+  <div class="modal-card">
+    <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:8px;flex-wrap:wrap;gap:4px;">
+      <h2 style="margin:0;color:#ffd54f;font-size:17px;">麻雀 設定 ＆ 入局</h2>
+      <div style="display:flex;gap:4px;flex-wrap:wrap;">
+        <button class="call-btn" style="padding:4px 7px;font-size:11px;" onclick="openFriendsModal()">👥 フレンド</button>
+        <button class="call-btn" style="padding:4px 7px;font-size:11px;" onclick="openStatsModal()">📊 戦績</button>
+        <button class="secondary" style="padding:4px 7px;font-size:11px;" onclick="openHelpModal('beginner')">📖 役/ヘルプ</button>
+      </div>
+    </div>
+
+    <div class="name-input-row">
+      <label for="player-name-input" style="font-size:13px;font-weight:bold;color:#fff59d;">あなたの名前：</label>
+      <input type="text" id="player-name-input" class="name-input" maxlength="8" placeholder="名前を入力（8文字まで）" oninput="savePlayerName()">
+    </div>
+
+    <!-- クラウドアカウント連携（別端末引き継ぎ） -->
+    <div class="cloud-box">
+      <div style="display:flex;justify-content:space-between;align-items:center;">
+        <b style="color:#80d8ff;">☁️ クラウドアカウント（別端末引き継ぎ）</b>
+        <span id="cloud-status-badge" style="font-size:10.5px;color:#ffd54f;">未ログイン</span>
+      </div>
+      <div id="cloud-login-form">
+        <div class="cloud-inputs">
+          <input type="text" id="cloud-id-input" maxlength="16" placeholder="アカウントID (半角英数)">
+          <input type="password" id="cloud-pass-input" maxlength="16" placeholder="合言葉 (パスワード)">
+        </div>
+        <button class="call-btn" style="width:100%;" onclick="loginOrRegisterCloudAccount()">クラウドにログイン / 新規登録</button>
+        <div style="font-size:10.5px;color:#cfd8dc;margin-top:4px;">※別のスマホやPCで同じID＋合言葉を入れると、戦績やフレンドが自動復元されます。</div>
+      </div>
+      <div id="cloud-logged-in-area" style="display:none;margin-top:6px;">
+        <div id="cloud-user-info" style="font-size:11.5px;color:#fff;margin-bottom:6px;"></div>
+        <div style="display:flex;gap:6px;">
+          <button class="call-btn" style="flex:1;font-size:11px;" onclick="syncUserToCloud(true)">🔄 今すぐ同期</button>
+          <button class="secondary" style="flex:1;font-size:11px;" onclick="logoutCloudAccount()">ログアウト</button>
+        </div>
+      </div>
+    </div>
+
+    <div class="setting-box">
+      <div><b>対局人数（ルール選択）：</b></div>
+      <div class="seg-grid-2" id="player-count-grid">
+        <button class="diff-btn active" onclick="setPlayerCount(3, this)">三人麻雀（サンマ）</button>
+        <button class="diff-btn" onclick="setPlayerCount(4, this)">四人麻雀（ヨンマ）</button>
+      </div>
+    </div>
+
+    <div class="setting-box">
+      <div><b>画面・牌のサイズ（端末に合わせて変更）：</b></div>
+      <div class="seg-grid-3" id="display-size-grid">
+        <button class="diff-btn" onclick="setDisplaySize('sm', this)">📱 小（スマホ）</button>
+        <button class="diff-btn active" onclick="setDisplaySize('md', this)">📟 標準（iPad）</button>
+        <button class="diff-btn" onclick="setDisplaySize('lg', this)">💻 大（PC）</button>
+      </div>
+    </div>
+
+    <div class="setting-box">
+      <div><b>CPUの強さ：</b></div>
+      <div class="cpu-diff-grid" id="cpu-diff-grid">
+        <button class="diff-btn" onclick="setCpuLevel('weak', this)">弱い</button>
+        <button class="diff-btn active" onclick="setCpuLevel('normal', this)">普通</button>
+        <button class="diff-btn" onclick="setCpuLevel('strong', this)">強い</button>
+        <button class="diff-btn" onclick="setCpuLevel('god', this)">めちゃ強い</button>
+      </div>
+      <div style="margin-top:7px;"><b>AIの思考時間（読みのテンポ）：</b></div>
+      <div class="seg-grid-2" id="ai-speed-grid">
+        <button class="diff-btn active" onclick="setAiSpeedMode('normal', this)">🤔 標準（対人戦並みの間・読み重視）</button>
+        <button class="diff-btn" onclick="setAiSpeedMode('fast', this)">⚡ 高速（テンポ重視）</button>
+      </div>
+    </div>
+
+    <div class="setting-box">
+      <div class="rule-row">
+        <span><b>ローカル役満</b>（大車輪・紅孔雀・東北新幹線など）</span>
+        <button id="local-yakuman-btn" class="call-btn" style="padding:3px 9px;font-size:11px;" onclick="toggleRuleOption('localYakuman')">ON</button>
+      </div>
+    </div>
+
+    <div class="setting-box">
+      <div><b>卓の色（個人設定）：</b></div>
+      <div class="swatch-row" id="table-theme-row">
+        <button class="swatch-btn active" style="background:#558b2f;" onclick="setTableTheme('lime', this)">明るい黄緑</button>
+        <button class="swatch-btn" style="background:#43a047;" onclick="setTableTheme('fresh', this)">爽やか若草</button>
+        <button class="swatch-btn" style="background:#0288d1;" onclick="setTableTheme('blue', this)">スカイブルー</button>
+        <button class="swatch-btn" style="background:#1b5e20;" onclick="setTableTheme('dark', this)">クラシック深緑</button>
+      </div>
+      <div style="margin-top:7px;"><b>牌の裏の色（個人設定）：</b></div>
+      <div class="swatch-row" id="back-theme-row">
+        <button class="swatch-btn active" style="background:#f9a825;color:#111;" onclick="setBackTheme('yellow', this)">明るい黄色</button>
+        <button class="swatch-btn" style="background:#ef6c00;" onclick="setBackTheme('orange', this)">オレンジ</button>
+        <button class="swatch-btn" style="background:#039be5;" onclick="setBackTheme('sky', this)">水色</button>
+        <button class="swatch-btn" style="background:#43a047;" onclick="setBackTheme('green', this)">緑色</button>
+      </div>
+    </div>
+
+    <div style="font-size:12px;font-weight:bold;color:#fff59d;text-align:left;margin-top:6px;">▼ 1人で遊ぶ（CPU対戦）</div>
+    <div class="mode-grid">
+      <button class="mode-btn" onclick="startSoloMatch('ikkyoku')">
+        <span><b>一局戦</b></span><span style="font-size:12px;">東1局のみ</span>
+      </button>
+      <button class="mode-btn" onclick="startSoloMatch('tonpuu')">
+        <span><b>東風戦</b></span><span id="desc-tonpuu" style="font-size:12px;">東1局〜東3局</span>
+      </button>
+      <button class="mode-btn" onclick="startSoloMatch('hanchan')">
+        <span><b>半荘戦（南風戦）</b></span><span id="desc-hanchan" style="font-size:12px;">東1局〜南3局</span>
+      </button>
+    </div>
+
+    <div class="net-box">
+      <div style="font-weight:bold;color:#80deea;margin-bottom:6px;">🌐 友達とネット対戦（部屋番号方式）</div>
+      <div id="net-controls">
+        <div style="display:flex;gap:6px;justify-content:center;flex-wrap:wrap;margin-bottom:6px;">
+          <button class="call-btn" onclick="createNetRoom()">部屋を作る（ホスト）</button>
+        </div>
+        <div style="display:flex;gap:6px;justify-content:center;align-items:center;">
+          <input type="text" id="join-code-input" class="room-input" maxlength="4" placeholder="4桁番号" inputmode="numeric">
+          <button class="secondary" onclick="joinNetRoom()">部屋に入る</button>
+        </div>
+      </div>
+      <div id="net-lobby" style="display:none;margin-top:6px;">
+        <div id="net-status-text" style="font-weight:bold;color:#ffd54f;margin-bottom:4px;"></div>
+        <div id="net-roster" class="lobby-roster" style="display:none;"></div>
+        <div id="net-host-start-area" style="display:none;">
+          <div class="net-mode-row" id="net-mode-row">
+            <button class="net-mode-btn" onclick="selectNetMode('ikkyoku', this)">一局戦</button>
+            <button class="net-mode-btn active" onclick="selectNetMode('tonpuu', this)">東風戦</button>
+            <button class="net-mode-btn" onclick="selectNetMode('hanchan', this)">半荘戦</button>
+          </div>
+          <button class="win" style="width:100%;" onclick="startNetMatchAsHost()">このメンバーで対局開始（空き席はCPU）</button>
+        </div>
+      </div>
+    </div>
+  </div>
+</div>
+
+<script>
+// --- Firebase 初期化 ---
+const firebaseConfig = {
+  apiKey: "AIzaSyDinzmXL9-hUbz1Y61m41zNIrkT-4p563s",
+  authDomain: "majong-online.firebaseapp.com",
+  projectId: "majong-online",
+  storageBucket: "majong-online.firebasestorage.app",
+  messagingSenderId: "762377641525",
+  appId: "1:762377641525:web:c1446c590adea059999b7c"
+};
+let db = null;
+try {
+  if (window.firebase) {
+    firebase.initializeApp(firebaseConfig);
+    db = firebase.firestore();
+  }
+} catch (e) {
+  console.warn('Firebase init skipped:', e);
+}
+
+const TILE_META = [
+  {id:0,  sym:'🀇', suit:'m', num:1, cls:'red', next:1},
+  {id:1,  sym:'🀈', suit:'m', num:2, cls:'red', next:2},
+  {id:2,  sym:'🀉', suit:'m', num:3, cls:'red', next:3},
+  {id:3,  sym:'🀊', suit:'m', num:4, cls:'red', next:4},
+  {id:4,  sym:'🀋', suit:'m', num:5, cls:'red', next:5},
+  {id:5,  sym:'🀌', suit:'m', num:6, cls:'red', next:6},
+  {id:6,  sym:'🀍', suit:'m', num:7, cls:'red', next:7},
+  {id:7,  sym:'🀎', suit:'m', num:8, cls:'red', next:8},
+  {id:8,  sym:'🀏', suit:'m', num:9, cls:'red', next:0},
+  {id:9,  sym:'🀙', suit:'p', num:1, cls:'blue', next:10},
+  {id:10, sym:'🀚', suit:'p', num:2, cls:'blue', next:11},
+  {id:11, sym:'🀛', suit:'p', num:3, cls:'blue', next:12},
+  {id:12, sym:'🀜', suit:'p', num:4, cls:'blue', next:13},
+  {id:13, sym:'🀝', suit:'p', num:5, cls:'red',  next:14},
+  {id:14, sym:'🀞', suit:'p', num:6, cls:'blue', next:15},
+  {id:15, sym:'🀟', suit:'p', num:7, cls:'blue', next:16},
+  {id:16, sym:'🀠', suit:'p', num:8, cls:'blue', next:17},
+  {id:17, sym:'🀡', suit:'p', num:9, cls:'blue', next:9},
+  {id:18, sym:'🀐', suit:'s', num:1, cls:'green', next:19},
+  {id:19, sym:'🀑', suit:'s', num:2, cls:'green', next:20},
+  {id:20, sym:'🀒', suit:'s', num:3, cls:'green', next:21},
+  {id:21, sym:'🀓', suit:'s', num:4, cls:'green', next:22},
+  {id:22, sym:'🀔', suit:'s', num:5, cls:'red',   next:23},
+  {id:23, sym:'🀕', suit:'s', num:6, cls:'green', next:24},
+  {id:24, sym:'🀖', suit:'s', num:7, cls:'green', next:25},
+  {id:25, sym:'🀗', suit:'s', num:8, cls:'green', next:26},
+  {id:26, sym:'🀘', suit:'s', num:9, cls:'green', next:18},
+  {id:27, sym:'🀀', suit:'z', num:1, cls:'',      next:28},
+  {id:28, sym:'🀁', suit:'z', num:2, cls:'',      next:29},
+  {id:29, sym:'🀂', suit:'z', num:3, cls:'',      next:30},
+  {id:30, sym:'🀃', suit:'z', num:4, cls:'',      next:27},
+  {id:31, sym:'🀆', suit:'z', num:5, cls:'blue',  next:32},
+  {id:32, sym:'🀅', suit:'z', num:6, cls:'green', next:33},
+  {id:33, sym:'🀄', suit:'z', num:7, cls:'red',   next:31}
+];
+
+const WINDS = ['東', '南', '西', '北'];
+let playerCount = 3;
+let gameMode = 'tonpuu';
+let selectedNetMode = 'tonpuu';
+let enableLocalYakuman = true;
+const enableTobiEnd = true;
+const enableShanyu = true;
+
+let matchFinished = false;
+let cpuLevel = 'normal';
+let displaySize = 'md';
+let aiSpeedMode = 'normal';
+
+// --- 永続ID・クラウドアカウント・戦績・フレンド管理 ---
+const MY_ID_KEY = 'mahjong_my_uid_v1';
+const CLOUD_AUTH_KEY = 'mahjong_cloud_auth_v1';
+const STATS_KEY = 'mahjong_stats_v3';
+const FRIENDS_KEY = 'mahjong_friends_v1';
+
+function getOrCreateMyUid() {
+  try {
+    let uid = localStorage.getItem(MY_ID_KEY);
+    if (!uid) {
+      uid = 'MJ' + Math.random().toString(36).substring(2, 8).toUpperCase();
+      localStorage.setItem(MY_ID_KEY, uid);
+    }
+    return uid;
+  } catch (e) {
+    return 'MJ' + Math.floor(100000 + Math.random() * 900000);
+  }
+}
+let MY_UID = getOrCreateMyUid();
+let cloudAuth = null; // { userId, passCode }
+
+function getEffectiveUid() {
+  return cloudAuth ? cloudAuth.userId : MY_UID;
+}
+
+function loadStats() {
+  try {
+    const raw = localStorage.getItem(STATS_KEY);
+    if (raw) return JSON.parse(raw);
+  } catch (e) {}
+  return { matches: 0, ranks: [0, 0, 0, 0], highScore: 35000, yakumanLog: [], bestHand: null };
+}
+
+function saveStats(st) {
+  try { localStorage.setItem(STATS_KEY, JSON.stringify(st)); } catch (e) {}
+  syncUserToCloud(false);
+}
+
+function getMyShareableProfile() {
+  const st = loadStats();
+  return {
+    uid: getEffectiveUid(),
+    name: getEnteredPlayerName(),
+    matches: st.matches || 0,
+    ranks: st.ranks || [0, 0, 0, 0],
+    highScore: st.highScore || 35000,
+    bestHand: st.bestHand || null
+  };
+}
+
+// --- クラウドアカウント（別端末引き継ぎ・同期） ---
+function updateCloudStatusUI() {
+  const badge = document.getElementById('cloud-status-badge');
+  const form = document.getElementById('cloud-login-form');
+  const loggedArea = document.getElementById('cloud-logged-in-area');
+  const info = document.getElementById('cloud-user-info');
+  if (cloudAuth && cloudAuth.userId) {
+    badge.textContent = '🟢 ログイン中';
+    badge.style.color = '#69f0ae';
+    form.style.display = 'none';
+    loggedArea.style.display = 'block';
+    info.innerHTML = `アカウントID：<b>${escapeHtml(cloudAuth.userId)}</b>（別端末でこのID＋合言葉を入れると引き継げます）`;
+  } else {
+    badge.textContent = '未ログイン（端末のみ保存）';
+    badge.style.color = '#ffd54f';
+    form.style.display = 'block';
+    loggedArea.style.display = 'none';
+  }
+}
+
+async function loginOrRegisterCloudAccount() {
+  if (!db) { alert('Firebaseに接続できませんでした。ネット環境を確認してください。'); return; }
+  const userId = document.getElementById('cloud-id-input').value.trim();
+  const passCode = document.getElementById('cloud-pass-input').value.trim();
+  if (!/^[a-zA-Z0-9_-]{3,16}$/.test(userId)) {
+    alert('アカウントIDは3〜16文字の半角英数字で入力してください。');
+    return;
+  }
+  if (passCode.length < 3) {
+    alert('合言葉（パスワード）は3文字以上で入力してください。');
+    return;
+  }
+
+  try {
+    const docRef = db.collection('users').doc(userId);
+    const snap = await docRef.get();
+    if (snap.exists) {
+      const data = snap.data();
+      if (data.passCode !== passCode) {
+        alert('合言葉（パスワード）が違います！');
+        return;
+      }
+      cloudAuth = { userId, passCode };
+      MY_UID = userId;
+      try {
+        localStorage.setItem(CLOUD_AUTH_KEY, JSON.stringify(cloudAuth));
+        localStorage.setItem(MY_ID_KEY, userId);
+        if (data.name) {
+          localStorage.setItem('sanma_player_name', data.name);
+          document.getElementById('player-name-input').value = data.name;
+        }
+        if (data.stats) localStorage.setItem(STATS_KEY, JSON.stringify(data.stats));
+        if (data.friends) localStorage.setItem(FRIENDS_KEY, JSON.stringify(data.friends));
+      } catch (e) {}
+      updateCloudStatusUI();
+      alert(`おかえりなさい「${data.name || userId}」さん！\nクラウドから戦績とフレンドデータを復元しました。`);
+    } else {
+      const myName = getEnteredPlayerName();
+      cloudAuth = { userId, passCode };
+      MY_UID = userId;
+      try {
+        localStorage.setItem(CLOUD_AUTH_KEY, JSON.stringify(cloudAuth));
+        localStorage.setItem(MY_ID_KEY, userId);
+      } catch (e) {}
+      await docRef.set({
+        uid: userId,
+        name: myName,
+        passCode: passCode,
+        stats: loadStats(),
+        friends: loadFriends(),
+        updatedAt: firebase.firestore.FieldValue.serverTimestamp()
+      });
+      updateCloudStatusUI();
+      alert(`アカウント「${userId}」を新規登録しました！\n他の端末でも同じIDと合言葉でログインできます。`);
+    }
+  } catch (err) {
+    alert('クラウド接続エラーが発生しました：' + err.message);
+  }
+}
+
+async function syncUserToCloud(showAlert = false) {
+  if (!db || !cloudAuth || !cloudAuth.userId) return;
+  try {
+    const st = loadStats();
+    await db.collection('users').doc(cloudAuth.userId).set({
+      uid: cloudAuth.userId,
+      name: getEnteredPlayerName(),
+      passCode: cloudAuth.passCode,
+      stats: st,
+      friends: loadFriends(),
+      updatedAt: firebase.firestore.FieldValue.serverTimestamp()
+    }, { merge: true });
+    if (showAlert) alert('クラウドへ最新データを同期しました！');
+  } catch (e) {
+    if (showAlert) alert('同期に失敗しました：' + e.message);
+  }
+}
+
+function logoutCloudAccount() {
+  if (!confirm('クラウドアカウントからログアウトしますか？（端末内のデータは残ります）')) return;
+  cloudAuth = null;
+  try { localStorage.removeItem(CLOUD_AUTH_KEY); } catch (e) {}
+  updateCloudStatusUI();
+}
+
+(async function autoRestoreCloudSession() {
+  try {
+    const raw = localStorage.getItem(CLOUD_AUTH_KEY);
+    if (raw) {
+      cloudAuth = JSON.parse(raw);
+      if (cloudAuth && cloudAuth.userId) {
+        MY_UID = cloudAuth.userId;
+        updateCloudStatusUI();
+        if (db) {
+          const snap = await db.collection('users').doc(cloudAuth.userId).get();
+          if (snap.exists) {
+            const data = snap.data();
+            if (data.passCode === cloudAuth.passCode) {
+              if (data.stats) localStorage.setItem(STATS_KEY, JSON.stringify(data.stats));
+              if (data.friends) localStorage.setItem(FRIENDS_KEY, JSON.stringify(data.friends));
+            }
+          }
+        }
+      }
+    }
+  } catch (e) {}
+})();
+
+function recordBestWinningHand(pts, han, isYakuman, yakuList, closedObjs, winTileObj, playerMelds) {
+  const st = loadStats();
+  if (!st.bestHand || pts > st.bestHand.pts) {
+    const meldTiles = [];
+    playerMelds.forEach(m => m.tiles.forEach(t => meldTiles.push(t)));
+    st.bestHand = {
+      pts,
+      han,
+      isYakuman,
+      yaku: yakuList,
+      tiles: [...closedObjs, winTileObj],
+      meldTiles,
+      date: new Date().toLocaleDateString('ja-JP')
+    };
+    saveStats(st);
+  }
+}
+
+function recordYakumanAchieved(yakuNames) {
+  const st = loadStats();
+  yakuNames.forEach(name => st.yakumanLog.unshift(name));
+  if (st.yakumanLog.length > 20) st.yakumanLog = st.yakumanLog.slice(0, 20);
+  saveStats(st);
+}
+
+function recordMatchStanding(myRankIdx, myFinalScore) {
+  const st = loadStats();
+  st.matches++;
+  if (!st.ranks || st.ranks.length < 4) st.ranks = [0, 0, 0, 0];
+  if (myRankIdx >= 0 && myRankIdx <= 3) st.ranks[myRankIdx]++;
+  if (myFinalScore > st.highScore) st.highScore = myFinalScore;
+  saveStats(st);
+}
+
+function renderBestHandHtml(bestHand) {
+  if (!bestHand || !bestHand.tiles) {
+    return '<div style="color:#cfd8dc;font-size:12px;">まだアガリ記録がありません</div>';
+  }
+  const rankStr = bestHand.isYakuman ? '役満' : (bestHand.han >= 13 ? `${bestHand.han}翻【数え役満】` : `${bestHand.han}翻`);
+  const tilesHtml = bestHand.tiles.map((tObj, i) => {
+    const m = TILE_META[tObj.id];
+    const isLast = (i === bestHand.tiles.length - 1);
+    return `<span class="tile ${m.cls} ${tObj.aka ? 'aka-dora' : ''} ${isLast ? 'win-highlight' : ''}" style="width:22px;height:30px;font-size:19px;">${m.sym}</span>`;
+  }).join('');
+  const meldsHtml = (bestHand.meldTiles || []).map(tObj => {
+    const m = TILE_META[tObj.id];
+    return `<span class="tile ${m.cls} ${tObj.aka ? 'aka-dora' : ''}" style="width:19px;height:26px;font-size:16px;opacity:0.9;">${m.sym}</span>`;
+  }).join('');
+  return `
+    <div style="font-weight:bold;color:#ffd54f;margin-bottom:4px;">🏆 最高得点アガリ：${bestHand.pts}点（${rankStr}）</div>
+    <div style="display:flex;flex-wrap:wrap;gap:2px;align-items:center;justify-content:center;margin:6px 0;">
+      ${tilesHtml}${meldsHtml ? '<span style="margin-left:5px;"></span>' + meldsHtml : ''}
+    </div>
+    <div style="font-size:11.5px;color:#fff59d;">${(bestHand.yaku || []).join(' / ')}</div>
+  `;
+}
+
+function openStatsModal() {
+  playSE('click');
+  const st = loadStats();
+  const ranks = st.ranks || [0, 0, 0, 0];
+  const topRate = st.matches > 0 ? Math.round((ranks[0] / st.matches) * 100) : 0;
+  const yakumanHtml = st.yakumanLog.length > 0
+    ? st.yakumanLog.map(y => `・${y}`).join('<br>')
+    : 'まだ役満の記録はありません';
+
+  document.getElementById('stats-content').innerHTML = `
+    <div class="stat-grid">
+      <div class="stat-card"><div>総対局数</div><div class="stat-val">${st.matches}戦</div></div>
+      <div class="stat-card"><div>1位率（トップ率）</div><div class="stat-val">${topRate}%</div></div>
+      <div class="stat-card"><div>順位内訳</div><div class="stat-val" style="font-size:13px;">1位:${ranks[0]} / 2位:${ranks[1]}<br>3位:${ranks[2]} / 4位:${ranks[3] || 0}</div></div>
+      <div class="stat-card"><div>最高持ち点</div><div class="stat-val">${st.highScore}点</div></div>
+    </div>
+    <div class="yaku-list" style="text-align:center;">
+      ${renderBestHandHtml(st.bestHand)}
+    </div>
+    <div class="yaku-list" style="font-size:12px;max-height:110px;overflow-y:auto;">
+      <b style="color:#ffd54f;">【達成した役満履歴】</b><br>${yakumanHtml}
+    </div>
+  `;
+  document.getElementById('stats-modal').style.display = 'flex';
+}
+
+function resetPlayerStats() {
+  if (!confirm('通算戦績と最高アガリ記録をリセットしますか？')) return;
+  saveStats({ matches: 0, ranks: [0, 0, 0, 0], highScore: 35000, yakumanLog: [], bestHand: null });
+  openStatsModal();
+}
+
+// --- フレンドデータ管理 ---
+function loadFriends() {
+  try {
+    const raw = localStorage.getItem(FRIENDS_KEY);
+    if (raw) return JSON.parse(raw);
+  } catch (e) {}
+  return [];
+}
+
+function saveFriends(list) {
+  try { localStorage.setItem(FRIENDS_KEY, JSON.stringify(list)); } catch (e) {}
+  syncUserToCloud(false);
+}
+
+function isFriendUid(uid) {
+  return loadFriends().some(f => f.uid === uid);
+}
+
+function addOrUpdateFriend(profile) {
+  const myUid = getEffectiveUid();
+  if (!profile || !profile.uid || profile.uid === myUid) return;
+  const list = loadFriends();
+  const idx = list.findIndex(f => f.uid === profile.uid);
+  const entry = {
+    uid: profile.uid,
+    name: profile.name || '友達',
+    matches: profile.matches || 0,
+    ranks: profile.ranks || [0, 0, 0, 0],
+    highScore: profile.highScore || 35000,
+    bestHand: profile.bestHand || null,
+    updatedAt: Date.now()
+  };
+  if (idx !== -1) list[idx] = entry;
+  else list.unshift(entry);
+  saveFriends(list);
+}
+
+function removeFriend(uid) {
+  if (!confirm('このフレンドをリストから削除しますか？')) return;
+  const list = loadFriends().filter(f => f.uid !== uid);
+  saveFriends(list);
+  if (activeFriendChatUid === uid) {
+    activeFriendChatUid = null;
+    if (chatUnsubscribe) { chatUnsubscribe(); chatUnsubscribe = null; }
+    document.getElementById('friend-chat-panel').style.display = 'none';
+  }
+  renderFriendsList();
+}
+
+async function addFriendByDirectId() {
+  const input = document.getElementById('add-friend-id-input');
+  const targetId = input.value.trim();
+  if (!targetId) return;
+  if (targetId === getEffectiveUid()) { alert('自分自身のIDは追加できません。'); return; }
+  if (!db) { alert('Firebaseに接続できませんでした。'); return; }
+
+  try {
+    const snap = await db.collection('users').doc(targetId).get();
+    if (snap.exists) {
+      const data = snap.data();
+      const st = data.stats || {};
+      addOrUpdateFriend({
+        uid: targetId,
+        name: data.name || targetId,
+        matches: st.matches || 0,
+        ranks: st.ranks || [0, 0, 0, 0],
+        highScore: st.highScore || 35000,
+        bestHand: st.bestHand || null
+      });
+      input.value = '';
+      playSE('win');
+      renderFriendsList();
+      alert(`「${data.name || targetId}」をフレンドに追加しました！`);
+    } else {
+      // 未登録IDでもチャット用の仮フレンドとして登録可能
+      addOrUpdateFriend({ uid: targetId, name: targetId, matches: 0, ranks: [0,0,0,0], highScore: 35000, bestHand: null });
+      input.value = '';
+      playSE('call');
+      renderFriendsList();
+      alert(`ID「${targetId}」をフレンドに追加しました！（相手がクラウド登録すると戦績も表示されます）`);
+    }
+  } catch (e) {
+    alert('検索中にエラーが起きました：' + e.message);
+  }
+}
+
+// --- AI思考速度切替 ---
+function setAiSpeedMode(mode, btn = null) {
+  aiSpeedMode = mode;
+  document.getElementById('speed-cycle-btn').textContent = mode === 'fast' ? '⚡高速' : '🤔標準';
+  try { localStorage.setItem('mahjong_ai_speed', mode); } catch (e) {}
+  document.querySelectorAll('#ai-speed-grid .diff-btn').forEach(b => b.classList.remove('active'));
+  if (btn) btn.classList.add('active');
+  else {
+    const btns = document.querySelectorAll('#ai-speed-grid .diff-btn');
+    if (btns[mode === 'fast' ? 1 : 0]) btns[mode === 'fast' ? 1 : 0].classList.add('active');
+  }
+}
+
+function cycleAiSpeed() {
+  playSE('click');
+  setAiSpeedMode(aiSpeedMode === 'normal' ? 'fast' : 'normal');
+}
+
+(function initAiSpeed() {
+  try {
+    const saved = localStorage.getItem('mahjong_ai_speed');
+    if (saved === 'normal' || saved === 'fast') setAiSpeedMode(saved);
+  } catch (e) {}
+})();
+
+function calcCpuThinkTime(p, ctx) {
+  const rand = (min, max) => min + Math.random() * (max - min);
+  const mult = aiSpeedMode === 'fast' ? 0.34 : 1.0;
+  let ms = 1100;
+  if (ctx.isWin) ms = rand(850, 1300);
+  else if (ctx.hasCallOption) ms = rand(1250, 1950);
+  else if (ctx.isKita || ctx.isKyuushu) ms = rand(750, 1150);
+  else if (ctx.isRiichiAuto || riichiState[p]) ms = rand(750, 1250);
+  else {
+    const anyOppRiichi = Array.from({ length: playerCount }, (_, o) => o).some(o => o !== p && riichiState[o]);
+    if (ctx.isRiichiTurn) ms = rand(2100, 3200);
+    else if (anyOppRiichi) {
+      if ((ctx.dangerScore || 0) >= 40) ms = rand(2450, 3800);
+      else if ((ctx.dangerScore || 0) === 0) ms = rand(950, 1450);
+      else ms = rand(1650, 2650);
+    } else if (ctx.isTsumogiri) {
+      ms = (ctx.turnCount || 1) <= 5 ? rand(850, 1250) : rand(1100, 1650);
+    } else {
+      ms = (ctx.turnCount || 1) <= 5 ? rand(1350, 2000) : rand(1650, 2600);
+    }
+  }
+  return Math.round(ms * mult);
+}
+
+// --- 画面サイズ切替 ---
+function setDisplaySize(size, btn = null) {
+  displaySize = size;
+  document.body.classList.remove('size-sm', 'size-md', 'size-lg');
+  document.body.classList.add('size-' + size);
+  const labelMap = { sm: '📱小', md: '📐標準', lg: '💻大' };
+  document.getElementById('size-cycle-btn').textContent = labelMap[size] || '📐標準';
+  try { localStorage.setItem('mahjong_display_size', size); } catch (e) {}
+  document.querySelectorAll('#display-size-grid .diff-btn').forEach(b => b.classList.remove('active'));
+  if (btn) btn.classList.add('active');
+  else {
+    const idx = size === 'sm' ? 0 : (size === 'lg' ? 2 : 1);
+    const btns = document.querySelectorAll('#display-size-grid .diff-btn');
+    if (btns[idx]) btns[idx].classList.add('active');
+  }
+}
+
+function cycleDisplaySize() {
+  playSE('click');
+  const next = displaySize === 'sm' ? 'md' : (displaySize === 'md' ? 'lg' : 'sm');
+  setDisplaySize(next);
+}
+
+(function initDisplaySize() {
+  try {
+    const saved = localStorage.getItem('mahjong_display_size');
+    if (saved && ['sm', 'md', 'lg'].includes(saved)) { setDisplaySize(saved); return; }
+  } catch (e) {}
+  const w = window.innerWidth;
+  if (w < 600) setDisplaySize('sm');
+  else if (w >= 1100) setDisplaySize('lg');
+  else setDisplaySize('md');
+})();
+
+function setPlayerCount(cnt, btn = null) {
+  playSE('click');
+  playerCount = cnt;
+  document.querySelectorAll('#player-count-grid .diff-btn').forEach(b => b.classList.remove('active'));
+  if (btn) btn.classList.add('active');
+  else {
+    const btns = document.querySelectorAll('#player-count-grid .diff-btn');
+    if (btns[cnt === 4 ? 1 : 0]) btns[cnt === 4 ? 1 : 0].classList.add('active');
+  }
+  document.getElementById('desc-tonpuu').textContent = cnt === 4 ? '東1局〜東4局' : '東1局〜東3局';
+  document.getElementById('desc-hanchan').textContent = cnt === 4 ? '東1局〜南4局' : '東1局〜南3局';
+  if (netRole === 'host') {
+    updateHostLobbyUI();
+    broadcastLobbyRoster();
+  }
+}
+
+function applyBoardLayoutForPlayerCount() {
+  const board = document.getElementById('game-board');
+  const topOpp = document.getElementById('top-opponents');
+  const midZone = document.getElementById('mid-zone');
+  const p1 = document.getElementById('panel-1');
+  const p3 = document.getElementById('panel-3');
+  const p0 = document.getElementById('panel-0');
+  const modeBadge = document.getElementById('mode-badge');
+
+  if (playerCount === 4) {
+    board.classList.remove('mode-3p');
+    board.classList.add('mode-4p');
+    modeBadge.textContent = '四麻';
+    modeBadge.style.background = '#1565c0';
+    p3.style.display = 'flex';
+    midZone.insertBefore(p3, p0);
+    midZone.appendChild(p1);
+  } else {
+    board.classList.remove('mode-4p');
+    board.classList.add('mode-3p');
+    modeBadge.textContent = '三麻';
+    modeBadge.style.background = '#ef6c00';
+    p3.style.display = 'none';
+    topOpp.appendChild(p1);
+  }
+}
+
+// --- 効果音 ---
+let audioCtx = null;
+let isMuted = false;
+
+function initAudio() {
+  if (!audioCtx) {
+    const Ctx = window.AudioContext || window.webkitAudioContext;
+    if (Ctx) audioCtx = new Ctx();
+  }
+  if (audioCtx && audioCtx.state === 'suspended') audioCtx.resume().catch(() => {});
+}
+
+function toggleMute() {
+  isMuted = !isMuted;
+  document.getElementById('mute-btn').textContent = isMuted ? '🔇' : '🔊';
+  if (!isMuted) { initAudio(); playSE('click'); }
+}
+
+function playSE(type) {
+  if (isMuted) return;
+  initAudio();
+  if (!audioCtx) return;
+  const now = audioCtx.currentTime;
+
+  if (type === 'discard') {
+    const osc = audioCtx.createOscillator();
+    const gain = audioCtx.createGain();
+    osc.type = 'triangle';
+    osc.frequency.setValueAtTime(520, now);
+    osc.frequency.exponentialRampToValueAtTime(140, now + 0.055);
+    gain.gain.setValueAtTime(0.28, now);
+    gain.gain.exponentialRampToValueAtTime(0.001, now + 0.06);
+    osc.connect(gain); gain.connect(audioCtx.destination);
+    osc.start(now); osc.stop(now + 0.065);
+  } else if (type === 'call') {
+    [420, 660].forEach((freq, idx) => {
+      const osc = audioCtx.createOscillator();
+      const gain = audioCtx.createGain();
+      osc.type = 'square';
+      osc.frequency.setValueAtTime(freq, now + idx * 0.05);
+      gain.gain.setValueAtTime(0.14, now + idx * 0.05);
+      gain.gain.exponentialRampToValueAtTime(0.001, now + idx * 0.05 + 0.09);
+      osc.connect(gain); gain.connect(audioCtx.destination);
+      osc.start(now + idx * 0.05); osc.stop(now + idx * 0.05 + 0.095);
+    });
+  } else if (type === 'riichi') {
+    [587.33, 880, 1174.66].forEach((freq, idx) => {
+      const osc = audioCtx.createOscillator();
+      const gain = audioCtx.createGain();
+      osc.type = 'sine';
+      osc.frequency.setValueAtTime(freq, now + idx * 0.06);
+      gain.gain.setValueAtTime(0.18, now + idx * 0.06);
+      gain.gain.exponentialRampToValueAtTime(0.001, now + idx * 0.06 + 0.25);
+      osc.connect(gain); gain.connect(audioCtx.destination);
+      osc.start(now + idx * 0.06); osc.stop(now + idx * 0.06 + 0.26);
+    });
+  } else if (type === 'win') {
+    [523.25, 659.25, 783.99, 1046.5].forEach((freq, idx) => {
+      const osc = audioCtx.createOscillator();
+      const gain = audioCtx.createGain();
+      osc.type = 'triangle';
+      osc.frequency.setValueAtTime(freq, now + idx * 0.08);
+      gain.gain.setValueAtTime(0.22, now + idx * 0.08);
+      gain.gain.exponentialRampToValueAtTime(0.001, now + idx * 0.08 + 0.35);
+      osc.connect(gain); gain.connect(audioCtx.destination);
+      osc.start(now + idx * 0.08); osc.stop(now + idx * 0.08 + 0.36);
+    });
+  } else if (type === 'chat') {
+    [660, 880].forEach((freq, idx) => {
+      const osc = audioCtx.createOscillator();
+      const gain = audioCtx.createGain();
+      osc.type = 'sine';
+      osc.frequency.setValueAtTime(freq, now + idx * 0.05);
+      gain.gain.setValueAtTime(0.12, now + idx * 0.05);
+      gain.gain.exponentialRampToValueAtTime(0.001, now + idx * 0.05 + 0.08);
+      osc.connect(gain); gain.connect(audioCtx.destination);
+      osc.start(now + idx * 0.05); osc.stop(now + idx * 0.05 + 0.085);
+    });
+  } else if (type === 'click') {
+    const osc = audioCtx.createOscillator();
+    const gain = audioCtx.createGain();
+    osc.type = 'sine';
+    osc.frequency.setValueAtTime(740, now);
+    gain.gain.setValueAtTime(0.1, now);
+    gain.gain.exponentialRampToValueAtTime(0.001, now + 0.04);
+    osc.connect(gain); gain.connect(audioCtx.destination);
+    osc.start(now); osc.stop(now + 0.045);
+  }
+}
+
+function openHelpModal(defaultTab = 'beginner') {
+  playSE('click');
+  switchHelpTab(defaultTab, false);
+  document.getElementById('help-modal').style.display = 'flex';
+}
+
+function switchHelpTab(tabName, withSound = true) {
+  if (withSound) playSE('click');
+  ['beginner', 'yaku', 'sanma'].forEach(t => {
+    document.getElementById(`help-tab-${t}`).style.display = (t === tabName) ? 'block' : 'none';
+    document.getElementById(`tab-btn-${t}`).classList.toggle('active', t === tabName);
+  });
+}
+
+function setCpuLevel(level, btn) {
+  playSE('click');
+  cpuLevel = level;
+  document.querySelectorAll('#cpu-diff-grid .diff-btn').forEach(b => b.classList.remove('active'));
+  if (btn) btn.classList.add('active');
+}
+
+function toggleRuleOption(key) {
+  playSE('click');
+  if (key === 'localYakuman') {
+    enableLocalYakuman = !enableLocalYakuman;
+    const btn = document.getElementById('local-yakuman-btn');
+    btn.textContent = enableLocalYakuman ? 'ON' : 'OFF';
+    btn.className = enableLocalYakuman ? 'call-btn' : 'secondary';
+  }
+}
+
+// --- オートスイッチ ---
+let autoWin = false;
+let autoTsumogiri = false;
+let autoNoCall = false;
+
+function toggleAutoFlag(type) {
+  playSE('click');
+  if (type === 'win') {
+    autoWin = !autoWin;
+    const b = document.getElementById('btn-auto-win');
+    b.textContent = `自動和了:${autoWin ? 'ON' : 'OFF'}`;
+    b.classList.toggle('on', autoWin);
+  } else if (type === 'tsumogiri') {
+    autoTsumogiri = !autoTsumogiri;
+    const b = document.getElementById('btn-auto-tsumogiri');
+    b.textContent = `ツモ切り:${autoTsumogiri ? 'ON' : 'OFF'}`;
+    b.classList.toggle('on', autoTsumogiri);
+    if (autoTsumogiri && turn === 0 && !waitingAction && !gameOver && drawnTile !== null) checkAndExecuteAutoTsumogiri();
+  } else if (type === 'nocall') {
+    autoNoCall = !autoNoCall;
+    const b = document.getElementById('btn-auto-nocall');
+    b.textContent = `鳴きなし:${autoNoCall ? 'ON' : 'OFF'}`;
+    b.classList.toggle('on', autoNoCall);
+    b.classList.toggle('warn', autoNoCall);
+  }
+}
+
+function checkAndExecuteAutoTsumogiri() {
+  if (!autoTsumogiri || turn !== 0 || waitingAction || gameOver || drawnTile === null) return;
+  const full = [...hands[0], drawnTile];
+  const canWin = evaluateWin(full, melds[0], kitas[0], true, drawnTile, 0, false);
+  if (canWin) return;
+  setTimeout(() => {
+    if (autoTsumogiri && turn === 0 && !waitingAction && !gameOver && drawnTile !== null) {
+      if (netRole === 'guest') sendGuestAction({ act: 'discard', idx: -1, isDrawn: true, riichi: false });
+      else { declaringRiichi = false; executeDiscard(0, -1, true); }
+    }
+  }, 260);
+}
+
+// --- プレイヤー名管理 ---
+function getEnteredPlayerName() {
+  const raw = document.getElementById('player-name-input').value.trim();
+  return raw || 'プレイヤー';
+}
+
+function savePlayerName() {
+  const name = document.getElementById('player-name-input').value.trim();
+  try { localStorage.setItem('sanma_player_name', name); } catch (e) {}
+  if (netRole === 'host') {
+    seatNames[0] = getEnteredPlayerName();
+    seatProfiles[0] = getMyShareableProfile();
+    updateHostLobbyUI();
+    broadcastLobbyRoster();
+  }
+}
+
+(function loadSavedPlayerName() {
+  try {
+    const saved = localStorage.getItem('sanma_player_name');
+    if (saved) document.getElementById('player-name-input').value = saved;
+  } catch (e) {}
+})();
+
+function setTableTheme(name, btn) {
+  playSE('click');
+  const root = document.documentElement;
+  if (name === 'lime') {
+    root.style.setProperty('--table-bg', 'radial-gradient(circle at center, #558b2f 0%, #33691e 100%)');
+    root.style.setProperty('--panel-bg', 'rgba(255, 255, 255, 0.16)');
+  } else if (name === 'fresh') {
+    root.style.setProperty('--table-bg', 'radial-gradient(circle at center, #66bb6a 0%, #2e7d32 100%)');
+    root.style.setProperty('--panel-bg', 'rgba(255, 255, 255, 0.18)');
+  } else if (name === 'blue') {
+    root.style.setProperty('--table-bg', 'radial-gradient(circle at center, #29b6f6 0%, #0277bd 100%)');
+    root.style.setProperty('--panel-bg', 'rgba(255, 255, 255, 0.18)');
+  } else {
+    root.style.setProperty('--table-bg', 'radial-gradient(circle at center, #1b5e20 0%, #0a3618 100%)');
+    root.style.setProperty('--panel-bg', 'rgba(0, 0, 0, 0.25)');
+  }
+  document.querySelectorAll('#table-theme-row .swatch-btn').forEach(b => b.classList.remove('active'));
+  if (btn) btn.classList.add('active');
+}
+
+function setBackTheme(name, btn) {
+  playSE('click');
+  const root = document.documentElement;
+  if (name === 'yellow') {
+    root.style.setProperty('--tile-back', 'linear-gradient(135deg, #ffd54f, #f57f17)');
+    root.style.setProperty('--tile-back-border', '#fff59d');
+  } else if (name === 'orange') {
+    root.style.setProperty('--tile-back', 'linear-gradient(135deg, #ffb74d, #e65100)');
+    root.style.setProperty('--tile-back-border', '#ffe0b2');
+  } else if (name === 'sky') {
+    root.style.setProperty('--tile-back', 'linear-gradient(135deg, #4fc3f7, #0277bd)');
+    root.style.setProperty('--tile-back-border', '#b3e5fc');
+  } else {
+    root.style.setProperty('--tile-back', 'linear-gradient(135deg, #81c784, #2e7d32)');
+    root.style.setProperty('--tile-back-border', '#c8e6c9');
+  }
+  document.querySelectorAll('#back-theme-row .swatch-btn').forEach(b => b.classList.remove('active'));
+  if (btn) btn.classList.add('active');
+}
+
+// --- ネット通信・フレンド・オフライン対応クラウドチャット管理 ---
+let netRole = 'solo';
+let mySeat = 0;
+let peer = null;
+let currentRoomCode = '';
+let hostConns = [null, null, null, null];
+let guestConn = null;
+let seatIsHuman = [true, false, false, false];
+let seatNames = ['プレイヤー', 'CPU1', 'CPU2', 'CPU3'];
+let customSeatNames = ['プレイヤー', 'CPU1', 'CPU2', 'CPU3'];
+let seatProfiles = [null, null, null, null];
+let lastModalPayload = null;
+let guestTurnTimerId = null;
+let guestReactionTimerId = null;
+let cpuThinkTimerId = null;
+let pendingNetReactions = [null, null, null, null];
+
+let inGameChatHistory = [];
+let activeFriendChatUid = null;
+let chatUnsubscribe = null;
+
+function clearCpuThinkTimer() {
+  if (cpuThinkTimerId) { clearTimeout(cpuThinkTimerId); cpuThinkTimerId = null; }
+  cpuThinkingStatus = [false, false, false, false];
+}
+
+function clearGuestTimers() {
+  if (guestTurnTimerId) { clearTimeout(guestTurnTimerId); guestTurnTimerId = null; }
+  if (guestReactionTimerId) { clearTimeout(guestReactionTimerId); guestReactionTimerId = null; }
+}
+
+function loadPeerJsScript(callback) {
+  if (window.Peer) { callback(true); return; }
+  const sc = document.createElement('script');
+  sc.src = 'https://unpkg.com/peerjs@1.5.4/dist/peerjs.min.js';
+  sc.onload = () => callback(true);
+  sc.onerror = () => callback(false);
+  document.head.appendChild(sc);
+}
+
+function getChatRoomId(uidA, uidB) {
+  return [uidA, uidB].sort().join('_');
+}
+
+function openFriendsModal() {
+  playSE('click');
+  const myUid = getEffectiveUid();
+  document.getElementById('my-friend-id-bar').innerHTML = `あなたのID：<b>${escapeHtml(myUid)}</b>（友達に教えるとオフラインチャット＆戦績共有ができます）`;
+  document.getElementById('friends-modal').style.display = 'flex';
+  renderFriendsList();
+  refreshFriendsFromCloud();
+}
+
+function closeFriendsModal() {
+  if (chatUnsubscribe) { chatUnsubscribe(); chatUnsubscribe = null; }
+  document.getElementById('friends-modal').style.display = 'none';
+}
+
+async function refreshFriendsFromCloud() {
+  if (!db) return;
+  const list = loadFriends();
+  let updated = false;
+  for (let i = 0; i < list.length; i++) {
+    try {
+      const snap = await db.collection('users').doc(list[i].uid).get();
+      if (snap.exists) {
+        const d = snap.data();
+        const st = d.stats || {};
+        list[i].name = d.name || list[i].name;
+        list[i].matches = st.matches || 0;
+        list[i].ranks = st.ranks || [0,0,0,0];
+        list[i].highScore = st.highScore || 35000;
+        list[i].bestHand = st.bestHand || null;
+        updated = true;
+      }
+    } catch (e) {}
+  }
+  if (updated) {
+    saveFriends(list);
+    renderFriendsList();
+  }
+}
+
+function renderFriendsList() {
+  const area = document.getElementById('friends-list-area');
+  const list = loadFriends();
+  if (list.length === 0) {
+    area.innerHTML = `<div style="padding:14px;color:#cfd8dc;font-size:12px;">まだフレンドがいません。<br>上の欄に友達のIDを入れるか、ネット対戦中に相手の名前をタップして登録できます！</div>`;
+    return;
+  }
+  area.innerHTML = list.map(f => {
+    const bestPts = f.bestHand ? `${f.bestHand.pts}点` : '記録なし';
+    return `
+      <div class="friend-card">
+        <div style="display:flex;justify-content:space-between;align-items:center;gap:4px;flex-wrap:wrap;">
+          <div><b>${escapeHtml(f.name)}</b> <span style="font-size:10px;color:#80d8ff;">(${escapeHtml(f.uid)})</span></div>
+          <div style="display:flex;gap:4px;">
+            <button class="secondary" style="padding:3px 6px;font-size:11px;" onclick="openSavedFriendProfile('${escapeHtml(f.uid)}')">戦績/牌</button>
+            <button class="call-btn" style="padding:3px 7px;font-size:11px;" onclick="openFriendChat('${escapeHtml(f.uid)}')">💬 チャット</button>
+            <button class="win" style="padding:3px 6px;font-size:11px;" onclick="removeFriend('${escapeHtml(f.uid)}')">削除</button>
+          </div>
+        </div>
+        <div style="font-size:11px;color:#ffe082;margin-top:3px;">対局数:${f.matches}戦 / 最高アガリ:${bestPts}</div>
+      </div>
+    `;
+  }).join('');
+}
+
+function openSavedFriendProfile(uid) {
+  const f = loadFriends().find(item => item.uid === uid);
+  if (!f) return;
+  showProfileModalWithData(f, true);
+}
+
+function openFriendChat(uid) {
+  const f = loadFriends().find(item => item.uid === uid);
+  if (!f) return;
+  activeFriendChatUid = uid;
+  document.getElementById('friend-chat-panel').style.display = 'block';
+  document.getElementById('friend-chat-target-name').textContent = `💬 ${f.name} とのチャット（オフライン対応）`;
+  document.getElementById('friend-invite-btn').style.display = (netRole === 'host' && currentRoomCode) ? 'inline-block' : 'none';
+
+  const box = document.getElementById('friend-chat-log');
+  box.innerHTML = '<div style="color:#b0bec5;font-size:11.5px;">履歴を読み込み中…</div>';
+
+  if (chatUnsubscribe) { chatUnsubscribe(); chatUnsubscribe = null; }
+  if (!db) {
+    box.innerHTML = '<div style="color:#ff8a80;font-size:11.5px;">Firebaseに接続されていません。</div>';
+    return;
+  }
+
+  const myUid = getEffectiveUid();
+  const roomId = getChatRoomId(myUid, uid);
+  chatUnsubscribe = db.collection('chats').doc(roomId).collection('messages')
+    .orderBy('createdAt', 'asc')
+    .limitToLast(50)
+    .onSnapshot(snapshot => {
+      const msgs = [];
+      snapshot.forEach(doc => msgs.push(doc.data()));
+      if (msgs.length === 0) {
+        box.innerHTML = '<div style="color:#b0bec5;font-size:11.5px;">まだメッセージはありません。相手がアプリを閉じていても送信できます！</div>';
+        return;
+      }
+      box.innerHTML = msgs.map(m => {
+        const isMine = (m.senderUid === myUid);
+        const inviteBtn = (!isMine && m.inviteRoomCode)
+          ? ` <button class="call-btn" style="padding:2px 6px;font-size:10.5px;margin-left:4px;" onclick="joinInvitedRoomFromChat('${escapeHtml(m.inviteRoomCode)}')">部屋(${escapeHtml(m.inviteRoomCode)})に入る</button>`
+          : '';
+        return `<div class="chat-msg ${isMine ? 'mine' : ''}"><b>${escapeHtml(m.senderName || '友達')}：</b>${escapeHtml(m.text)}${inviteBtn}</div>`;
+      }).join('');
+      box.scrollTop = box.scrollHeight;
+    });
+}
+
+function joinInvitedRoomFromChat(code) {
+  closeFriendsModal();
+  document.getElementById('join-code-input').value = code;
+  joinNetRoom();
+}
+
+async function sendFriendChatMsg(presetText = null, inviteRoomCode = null) {
+  if (!activeFriendChatUid || !db) return;
+  const input = document.getElementById('friend-chat-input');
+  const text = (presetText !== null ? presetText : input.value).trim();
+  if (!text) return;
+  if (presetText === null) input.value = '';
+
+  const myUid = getEffectiveUid();
+  const myName = getEnteredPlayerName();
+  const roomId = getChatRoomId(myUid, activeFriendChatUid);
+
+  try {
+    const payload = {
+      senderUid: myUid,
+      senderName: myName,
+      text: text,
+      createdAt: firebase.firestore.FieldValue.serverTimestamp()
+    };
+    if (inviteRoomCode) payload.inviteRoomCode = inviteRoomCode;
+    await db.collection('chats').doc(roomId).collection('messages').add(payload);
+    playSE('chat');
+  } catch (e) {
+    alert('送信に失敗しました：' + e.message);
+  }
+}
+
+function sendRoomInviteToFriend() {
+  if (!activeFriendChatUid || netRole !== 'host' || !currentRoomCode) return;
+  sendFriendChatMsg(`🀄 部屋番号【${currentRoomCode}】を作ったよ！一緒に麻雀やろう！`, currentRoomCode);
+}
+
+// --- プレイヤープロフィール（戦績・最高アガリ牌・フレンド登録）モーダル ---
+function openPlayerProfileModal(seatIdx) {
+  playSE('click');
+  if (seatIdx === 0) {
+    showProfileModalWithData(getMyShareableProfile(), false, true);
+    return;
+  }
+  const prof = seatProfiles[seatIdx];
+  if (!prof) {
+    const cpuName = getDisplayName(seatIdx);
+    document.getElementById('profile-modal-title').textContent = `${cpuName}（CPU）`;
+    document.getElementById('profile-modal-body').innerHTML = `<div class="yaku-list" style="text-align:center;">CPUプレイヤーです（強さ：${cpuLevel}）</div>`;
+    document.getElementById('profile-modal').style.display = 'flex';
+    return;
+  }
+  showProfileModalWithData(prof, false, false);
+}
+
+function showProfileModalWithData(prof, fromFriendList = false, isSelf = false) {
+  const ranks = prof.ranks || [0, 0, 0, 0];
+  const topRate = prof.matches > 0 ? Math.round((ranks[0] / prof.matches) * 100) : 0;
+  const alreadyFriend = isFriendUid(prof.uid);
+  const myUid = getEffectiveUid();
+
+  let actionBtnHtml = '';
+  if (!isSelf && prof.uid && prof.uid !== myUid) {
+    if (alreadyFriend) {
+      actionBtnHtml = `<div style="margin-top:8px;color:#69f0ae;font-weight:bold;font-size:12.5px;">⭐ フレンド登録済み（ID: ${escapeHtml(prof.uid)}）</div>`;
+    } else {
+      const encoded = encodeURIComponent(JSON.stringify(prof));
+      actionBtnHtml = `<button class="call-btn" style="width:100%;margin-top:8px;" onclick="registerFriendFromProfile('${encoded}')">⭐ この人をフレンド登録する</button>`;
+    }
+  }
+
+  document.getElementById('profile-modal-title').textContent = `${prof.name} の戦績 ＆ 最高アガリ`;
+  document.getElementById('profile-modal-body').innerHTML = `
+    <div class="stat-grid">
+      <div class="stat-card"><div>総対局数</div><div class="stat-val">${prof.matches}戦</div></div>
+      <div class="stat-card"><div>1位率</div><div class="stat-val">${topRate}%</div></div>
+      <div class="stat-card"><div>順位内訳</div><div class="stat-val" style="font-size:12px;">1位:${ranks[0]} / 2位:${ranks[1]}<br>3位:${ranks[2]} / 4位:${ranks[3] || 0}</div></div>
+      <div class="stat-card"><div>最高持ち点</div><div class="stat-val">${prof.highScore}点</div></div>
+    </div>
+    <div class="yaku-list" style="text-align:center;">
+      ${renderBestHandHtml(prof.bestHand)}
+    </div>
+    ${actionBtnHtml}
+  `;
+  document.getElementById('profile-modal').style.display = 'flex';
+}
+
+function registerFriendFromProfile(encodedProf) {
+  try {
+    const prof = JSON.parse(decodeURIComponent(encodedProf));
+    addOrUpdateFriend(prof);
+    playSE('win');
+    showProfileModalWithData(prof, false, false);
+  } catch (e) {}
+}
+
+// --- 対局中リアルタイムチャット ---
+function escapeHtml(str) {
+  return String(str).replace(/[&<>"']/g, m => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[m]));
+}
+
+function openGameChatModal() {
+  playSE('click');
+  renderInGameChatLog();
+  document.getElementById('game-chat-modal').style.display = 'flex';
+}
+
+function renderInGameChatLog() {
+  const box = document.getElementById('game-chat-log');
+  if (inGameChatHistory.length === 0) {
+    box.innerHTML = '<div style="color:#b0bec5;font-size:11.5px;">対局中のメンバー全員にメッセージやスタンプを送れます！</div>';
+    return;
+  }
+  box.innerHTML = inGameChatHistory.map(m => `<div class="chat-msg ${m.isMine ? 'mine' : ''}"><b>${escapeHtml(m.senderName)}：</b>${escapeHtml(m.text)}</div>`).join('');
+  box.scrollTop = box.scrollHeight;
+}
+
+function showSpeechBubbleOnSeat(localSeatIdx, text) {
+  const panel = document.getElementById(`panel-${localSeatIdx}`);
+  if (!panel) return;
+  const old = panel.querySelector('.chat-bubble');
+  if (old) old.remove();
+  const bubble = document.createElement('div');
+  bubble.className = 'chat-bubble';
+  bubble.textContent = text;
+  panel.appendChild(bubble);
+  setTimeout(() => { if (bubble.parentNode) bubble.remove(); }, 4200);
+}
+
+function sendInGameChat(presetText = null) {
+  const input = document.getElementById('game-chat-input');
+  const text = (presetText !== null ? presetText : input.value).trim();
+  if (!text) return;
+  if (presetText === null) input.value = '';
+
+  const myName = getEnteredPlayerName();
+  if (netRole === 'host') {
+    receiveInGameChatOnHost(0, myName, text);
+  } else if (netRole === 'guest' && guestConn && guestConn.open) {
+    guestConn.send({ act: 'chat', text });
+  }
+  document.getElementById('game-chat-modal').style.display = 'none';
+}
+
+function receiveInGameChatOnHost(fromSeat, senderName, text) {
+  playSE('chat');
+  inGameChatHistory.push({ fromSeat, senderName, text, isMine: fromSeat === 0 });
+  if (inGameChatHistory.length > 40) inGameChatHistory.shift();
+  showSpeechBubbleOnSeat(fromSeat, text);
+  if (document.getElementById('game-chat-modal').style.display === 'flex') renderInGameChatLog();
+
+  for (let s = 1; s < playerCount; s++) {
+    if (hostConns[s] && hostConns[s].open) {
+      const relSeat = (fromSeat - s + playerCount) % playerCount;
+      hostConns[s].send({ type: 'chat', relSeat, senderName, text, isMine: fromSeat === s });
+    }
+  }
+}
+
+function selectNetMode(mode, btn) {
+  selectedNetMode = mode;
+  document.querySelectorAll('#net-mode-row .net-mode-btn').forEach(b => b.classList.remove('active'));
+  if (btn) btn.classList.add('active');
+}
+
+function updateHostLobbyUI() {
+  const statusEl = document.getElementById('net-status-text');
+  const rosterEl = document.getElementById('net-roster');
+  const activeSeats = Array.from({ length: playerCount }, (_, i) => i);
+  const count = activeSeats.filter(s => seatIsHuman[s]).length;
+  statusEl.innerHTML = `部屋番号：<b>${currentRoomCode}</b>（${playerCount}人麻雀 / 現在 ${count}/${playerCount}人）`;
+  rosterEl.style.display = 'block';
+  rosterEl.innerHTML = activeSeats.map(s => {
+    const tag = seatIsHuman[s] ? (s === 0 ? 'ホスト' : '参加中') : '空き席→CPU';
+    const profBtn = (seatIsHuman[s] && s > 0 && seatProfiles[s])
+      ? ` <button class="secondary" style="padding:1px 5px;font-size:10px;" onclick="openPlayerProfileModal(${s})">戦績/フレンド</button>`
+      : '';
+    return `・${s + 1}席目：<b>${escapeHtml(seatNames[s])}</b>（${tag}）${profBtn}`;
+  }).join('<br>');
+}
+
+function broadcastLobbyRoster() {
+  if (netRole !== 'host') return;
+  for (let s = 1; s < playerCount; s++) {
+    if (hostConns[s] && hostConns[s].open) {
+      const mapP = rel => (s + rel) % playerCount;
+      hostConns[s].send({
+        type: 'lobby',
+        playerCount,
+        seatNames,
+        seatIsHuman,
+        roomCode: currentRoomCode,
+        relProfiles: Array.from({ length: playerCount }, (_, r) => seatProfiles[mapP(r)])
+      });
+    }
+  }
+}
+
+function createNetRoom() {
+  initAudio();
+  const statusEl = document.getElementById('net-status-text');
+  document.getElementById('net-controls').style.display = 'none';
+  document.getElementById('net-lobby').style.display = 'block';
+  statusEl.textContent = '通信ライブラリ読込中...';
+
+  loadPeerJsScript(ok => {
+    if (!ok) {
+      statusEl.textContent = '※ネットワーク制限により通信サーバーに接続できませんでした。1人プレイで遊べます。';
+      return;
+    }
+    currentRoomCode = String(Math.floor(1000 + Math.random() * 9000));
+    const fullId = 'ipad-mahjong-' + currentRoomCode;
+    peer = new Peer(fullId);
+    peer.on('open', () => {
+      netRole = 'host';
+      mySeat = 0;
+      seatIsHuman = [true, false, false, false];
+      seatNames = [getEnteredPlayerName(), 'CPU1', 'CPU2', 'CPU3'];
+      seatProfiles = [getMyShareableProfile(), null, null, null];
+      hostConns = [null, null, null, null];
+      updateHostLobbyUI();
+      document.getElementById('net-host-start-area').style.display = 'block';
+    });
+    peer.on('connection', conn => {
+      let emptySeat = -1;
+      for (let s = 1; s < playerCount; s++) {
+        if (!hostConns[s]) { emptySeat = s; break; }
+      }
+      if (emptySeat === -1) {
+        conn.on('open', () => { conn.send({ type: 'full' }); setTimeout(() => conn.close(), 300); });
+        return;
+      }
+      hostConns[emptySeat] = conn;
+      seatIsHuman[emptySeat] = true;
+      seatNames[emptySeat] = `プレイヤー${emptySeat + 1}`;
+      conn.on('open', () => {
+        conn.send({ type: 'welcome', seat: emptySeat, playerCount });
+        updateHostLobbyUI();
+        broadcastLobbyRoster();
+      });
+      conn.on('data', msg => handleGuestActionOnHost(emptySeat, msg));
+      conn.on('close', () => {
+        hostConns[emptySeat] = null;
+        seatIsHuman[emptySeat] = false;
+        seatProfiles[emptySeat] = null;
+        const cpuName = `CPU${emptySeat}(代打)`;
+        seatNames[emptySeat] = cpuName;
+        customSeatNames[emptySeat] = cpuName;
+        updateHostLobbyUI();
+        broadcastLobbyRoster();
+        if (!gameOver && document.getElementById('start-modal').style.display === 'none') {
+          if (pendingNetReactions[emptySeat]) {
+            handleGuestActionOnHost(emptySeat, { act: 'react', choice: 'skip' });
+          } else if (turn === emptySeat) {
+            if (hands[emptySeat].length % 3 === 2) planAndRunCpuTurn(emptySeat);
+            else planAndRunCpuDiscard(emptySeat);
+          }
+          render();
+          broadcastNetState();
+        }
+      });
+    });
+    peer.on('error', () => {
+      statusEl.textContent = '※通信エラーが発生しました（Wi-Fi制限の可能性があります）。';
+    });
+  });
+}
+
+function joinNetRoom() {
+  initAudio();
+  const code = document.getElementById('join-code-input').value.trim();
+  if (code.length !== 4) { alert('4桁の部屋番号を入力してください'); return; }
+  const myProfile = getMyShareableProfile();
+  const statusEl = document.getElementById('net-status-text');
+  document.getElementById('net-controls').style.display = 'none';
+  document.getElementById('net-lobby').style.display = 'block';
+  statusEl.textContent = '部屋に接続中...';
+
+  loadPeerJsScript(ok => {
+    if (!ok) {
+      statusEl.textContent = '※ネットワーク制限により通信サーバーに接続できませんでした。';
+      return;
+    }
+    peer = new Peer();
+    peer.on('open', () => {
+      guestConn = peer.connect('ipad-mahjong-' + code);
+      guestConn.on('open', () => {
+        statusEl.textContent = `部屋(${code})に接続しました！ホストの開始を待っています...`;
+        guestConn.send({ act: 'setProfile', profile: myProfile });
+      });
+      guestConn.on('data', msg => handleHostMessageOnGuest(msg));
+      guestConn.on('close', () => {
+        alert('ホストとの通信が切断されました。メニューに戻ります。');
+        openStartMenu();
+      });
+      guestConn.on('error', () => {
+        statusEl.textContent = '部屋が見つかりませんでした。';
+      });
+    });
+    peer.on('error', () => {
+      statusEl.textContent = '接続に失敗しました（番号を確認してください）。';
+    });
+  });
+}
+
+function startNetMatchAsHost() {
+  initAudio();
+  seatNames[0] = getEnteredPlayerName();
+  seatProfiles[0] = getMyShareableProfile();
+  customSeatNames = [...seatNames];
+  inGameChatHistory = [];
+  gameMode = selectedNetMode;
+  applyBoardLayoutForPlayerCount();
+  document.getElementById('start-modal').style.display = 'none';
+  document.getElementById('net-badge').style.display = 'inline-block';
+  document.getElementById('game-chat-btn').style.display = 'inline-block';
+  const initScore = playerCount === 4 ? 25000 : 35000;
+  scores = [initScore, initScore, initScore, initScore];
+  roundNum = 1; honba = 0; kyotaku = 0; dealerIdx = 0;
+  keepDealerNext = false; matchFinished = false;
+  startRound();
+}
+
+function broadcastNetState() {
+  if (netRole !== 'host') return;
+  for (let s = 1; s < playerCount; s++) {
+    const conn = hostConns[s];
+    if (!conn || !conn.open) continue;
+    const mapP = rel => (s + rel) % playerCount;
+    const otherIndices = [];
+    for (let r = 1; r < playerCount; r++) otherIndices.push(mapP(r));
+
+    const payload = {
+      type: 'state',
+      playerCount, gameMode, enableLocalYakuman, matchFinished,
+      roundNum, honba, kyotaku,
+      dealerIdx: (dealerIdx - s + playerCount) % playerCount,
+      turn: (turn - s + playerCount) % playerCount,
+      wallRemain: Math.max(0, wall.length - getDeadWallSize()),
+      doraInds,
+      scores: Array.from({ length: playerCount }, (_, r) => scores[mapP(r)]),
+      myHand: hands[s],
+      myDrawn: (turn === s && hands[s].length % 3 === 2) ? hands[s][hands[s].length - 1] : null,
+      otherCounts: otherIndices.map(idx => hands[idx].length),
+      melds: Array.from({ length: playerCount }, (_, r) => melds[mapP(r)].map(m => ({
+        ...m,
+        fromRel: m.fromPlayer !== undefined ? (m.fromPlayer - mapP(r) + playerCount) % playerCount : undefined
+      }))),
+      rivers: Array.from({ length: playerCount }, (_, r) => rivers[mapP(r)]),
+      kitas: Array.from({ length: playerCount }, (_, r) => kitas[mapP(r)]),
+      riichiState: Array.from({ length: playerCount }, (_, r) => riichiState[mapP(r)]),
+      cpuThinkingStatus: Array.from({ length: playerCount }, (_, r) => cpuThinkingStatus[mapP(r)]),
+      lastDiscardType: Array.from({ length: playerCount }, (_, r) => lastDiscardType[mapP(r)]),
+      sameTurnFuriten: sameTurnFuriten[s],
+      riichiFuriten: riichiFuriten[s],
+      kuikaeForbiddenIds: kuikaeForbiddenIds[s],
+      seatNames: Array.from({ length: playerCount }, (_, r) => seatNames[mapP(r)]),
+      seatProfiles: Array.from({ length: playerCount }, (_, r) => seatProfiles[mapP(r)]),
+      pendingReaction: pendingNetReactions[s] || null,
+      modalData: lastModalPayload ? { ...lastModalPayload } : null
+    };
+    conn.send(payload);
+  }
+}
+
+function handleHostMessageOnGuest(msg) {
+  if (msg.type === 'welcome') {
+    netRole = 'guest';
+    mySeat = msg.seat;
+    if (msg.playerCount) setPlayerCount(msg.playerCount);
+    guestConn.send({ act: 'setProfile', profile: getMyShareableProfile() });
+    return;
+  }
+  if (msg.type === 'lobby') {
+    if (msg.playerCount) setPlayerCount(msg.playerCount);
+    if (msg.relProfiles) {
+      seatProfiles = msg.relProfiles;
+      msg.relProfiles.forEach(p => { if (p && isFriendUid(p.uid)) addOrUpdateFriend(p); });
+    }
+    const rosterEl = document.getElementById('net-roster');
+    rosterEl.style.display = 'block';
+    rosterEl.innerHTML = Array.from({ length: playerCount }, (_, s) => {
+      const tag = msg.seatIsHuman[s] ? (s === 0 ? 'ホスト' : '参加中') : '空き席→CPU';
+      const relIdx = (s - mySeat + playerCount) % playerCount;
+      const profBtn = (msg.seatIsHuman[s] && relIdx > 0 && seatProfiles[relIdx])
+        ? ` <button class="secondary" style="padding:1px 5px;font-size:10px;" onclick="openPlayerProfileModal(${relIdx})">戦績/フレンド</button>`
+        : '';
+      return `・${s + 1}席目：<b>${escapeHtml(msg.seatNames[s])}</b>（${tag}）${profBtn}`;
+    }).join('<br>');
+    return;
+  }
+  if (msg.type === 'chat') {
+    playSE('chat');
+    inGameChatHistory.push({ fromSeat: msg.relSeat, senderName: msg.senderName, text: msg.text, isMine: msg.isMine });
+    if (inGameChatHistory.length > 40) inGameChatHistory.shift();
+    showSpeechBubbleOnSeat(msg.relSeat, msg.text);
+    if (document.getElementById('game-chat-modal').style.display === 'flex') renderInGameChatLog();
+    return;
+  }
+  if (msg.type === 'full') {
+    alert('この部屋は満員です');
+    return;
+  }
+  if (msg.type === 'state') {
+    if (msg.playerCount && msg.playerCount !== playerCount) playerCount = msg.playerCount;
+    applyBoardLayoutForPlayerCount();
+    document.getElementById('start-modal').style.display = 'none';
+    document.getElementById('net-badge').style.display = 'inline-block';
+    document.getElementById('game-chat-btn').style.display = 'inline-block';
+    applyGuestState(msg);
+  }
+}
+
+function applyGuestState(st) {
+  roundNum = st.roundNum; honba = st.honba; kyotaku = st.kyotaku;
+  dealerIdx = st.dealerIdx; turn = st.turn;
+  doraInds = st.doraInds; scores = st.scores;
+  melds = st.melds; rivers = st.rivers; kitas = st.kitas;
+  riichiState = st.riichiState;
+  cpuThinkingStatus = st.cpuThinkingStatus || [false, false, false, false];
+  lastDiscardType = st.lastDiscardType || ['', '', '', ''];
+  sameTurnFuriten[0] = !!st.sameTurnFuriten;
+  riichiFuriten[0] = !!st.riichiFuriten;
+  kuikaeForbiddenIds[0] = st.kuikaeForbiddenIds || [];
+  customSeatNames = st.seatNames;
+  if (st.seatProfiles) {
+    seatProfiles = st.seatProfiles;
+    st.seatProfiles.forEach(p => { if (p && isFriendUid(p.uid)) addOrUpdateFriend(p); });
+  }
+
+  if (st.turn === 0 && st.myHand.length % 3 === 2) {
+    hands[0] = st.myHand.slice(0, -1);
+    drawnTile = st.myHand[st.myHand.length - 1];
+  } else {
+    hands[0] = st.myHand;
+    drawnTile = null;
+  }
+  for (let r = 1; r < playerCount; r++) {
+    hands[r] = new Array(st.otherCounts[r - 1] || 0).fill({ id: 0, aka: false });
+  }
+
+  document.getElementById('wall-info').textContent = `残:${st.wallRemain}`;
+  render(true);
+
+  if (st.pendingReaction) {
+    const pr = st.pendingReaction;
+    if (autoWin && pr.winRes) { sendGuestAction({ act: 'react', choice: 'ron' }); return; }
+    if (autoNoCall && !pr.winRes) { sendGuestAction({ act: 'react', choice: 'skip' }); return; }
+    waitingAction = true;
+    renderReactionButtons(pr.tileObj, pr.fromRel, pr.winRes, pr.canPon, pr.canKan, pr.chiOptions || [], [], true);
+  } else {
+    waitingAction = false;
+    if (st.turn === 0 && drawnTile !== null && !st.modalData) {
+      const fullHand = [...hands[0], drawnTile];
+      const winRes = evaluateWin(fullHand, melds[0], kitas[0], true, drawnTile, 0, false);
+      if (autoWin && winRes) { sendGuestAction({ act: 'tsumo' }); return; }
+      if (autoTsumogiri && !winRes) checkAndExecuteAutoTsumogiri();
+    }
+  }
+
+  if (st.modalData) {
+    const md = st.modalData;
+    if (md.winnerRelSeat === 0 && md.winRecordData) {
+      recordBestWinningHand(
+        md.winRecordData.pts, md.winRecordData.han, md.winRecordData.isYakuman,
+        md.winRecordData.yaku, md.winRecordData.base13, md.winRecordData.winTile, md.winRecordData.melds
+      );
+      if (md.winRecordData.isYakuman) recordYakumanAchieved(md.winRecordData.yaku);
+    }
+    document.getElementById('modal-title').textContent = md.title;
+    document.getElementById('modal-ura').textContent = md.uraHtml;
+    document.getElementById('modal-body').innerHTML = md.yakuHtml;
+    document.getElementById('modal-score').textContent = md.scoreHtml;
+
+    const allHandsBox = document.getElementById('modal-all-hands');
+    if (md.allHandsHtml) { allHandsBox.innerHTML = md.allHandsHtml; allHandsBox.style.display = 'block'; }
+    else { allHandsBox.innerHTML = ''; allHandsBox.style.display = 'none'; }
+
+    const tBox = document.getElementById('modal-tiles');
+    tBox.innerHTML = '';
+    md.tiles.forEach((tObj, i) => {
+      const isLast = md.hasWinTile && i === md.tiles.length - 1;
+      const el = createTileEl(tObj, isLast ? 'win-highlight' : '');
+      if (isLast) {
+        const tag = document.createElement('span');
+        tag.className = 'win-tag';
+        tag.textContent = 'アガリ牌';
+        el.appendChild(tag);
+      }
+      tBox.appendChild(el);
+    });
+    const nextBtn = document.getElementById('modal-next-btn');
+    nextBtn.textContent = 'ホストの次局開始を待機中...';
+    nextBtn.disabled = true;
+    document.getElementById('modal').style.display = 'flex';
+  } else {
+    document.getElementById('modal').style.display = 'none';
+  }
+}
+
+function sendGuestAction(actionObj) {
+  if (netRole === 'guest' && guestConn && guestConn.open) guestConn.send(actionObj);
+}
+
+function handleGuestActionOnHost(seat, msg) {
+  if (msg.act === 'setProfile' && msg.profile) {
+    const cleanName = String(msg.profile.name || '').trim().slice(0, 8) || `プレイヤー${seat + 1}`;
+    seatNames[seat] = cleanName;
+    seatProfiles[seat] = { ...msg.profile, name: cleanName };
+    if (isFriendUid(msg.profile.uid)) addOrUpdateFriend(seatProfiles[seat]);
+    updateHostLobbyUI();
+    broadcastLobbyRoster();
+    return;
+  }
+  if (msg.act === 'chat' && msg.text) {
+    receiveInGameChatOnHost(seat, seatNames[seat] || `プレイヤー${seat + 1}`, String(msg.text).slice(0, 50));
+    return;
+  }
+  if (msg.act === 'discard' && turn === seat && !gameOver) {
+    const idx = msg.isDrawn ? hands[seat].length - 1 : msg.idx;
+    const discObj = hands[seat][idx];
+    if (!discObj) return;
+    if (kuikaeForbiddenIds[seat].includes(discObj.id)) return;
+    clearGuestTimers();
+
+    const isTsumogiri = (idx === hands[seat].length - 1);
+    lastDiscardType[seat] = isTsumogiri ? 'ツモ切り' : '手出し';
+
+    const doRiichi = Boolean(msg.riichi && !riichiState[seat] && isMenzen(seat) && scores[seat] >= 1000 && wall.length > getDeadWallSize() + 3);
+    if (doRiichi) {
+      riichiState[seat] = true;
+      riichiTurnIdx[seat] = rivers[seat].length;
+      ippatsuEligible[seat] = true;
+      scores[seat] -= 1000;
+      kyotaku += 1000;
+      playSE('riichi');
+    } else {
+      ippatsuEligible[seat] = false;
+      playSE('discard');
+    }
+    const discarded = hands[seat].splice(idx, 1)[0];
+    sortTileObjs(hands[seat]);
+    firstTurn[seat] = false;
+    sameTurnFuriten[seat] = false;
+    kuikaeForbiddenIds[seat] = [];
+    rivers[seat].push({ tileObj: discarded, isRiichi: doRiichi });
+    afterDiscard(seat, discarded);
+  } else if (msg.act === 'kita' && turn === seat && playerCount === 3) {
+    const idx = hands[seat].findIndex(t => t.id === 30);
+    if (idx !== -1) {
+      clearGuestTimers();
+      playSE('call');
+      const northTile = hands[seat].splice(idx, 1)[0];
+      kitas[seat].push(northTile);
+      ippatsuEligible = [false, false, false, false];
+      firstTurn = [false, false, false, false];
+      sameTurnFuriten[seat] = false;
+      kuikaeForbiddenIds[seat] = [];
+      checkKitaRon(seat, northTile);
+    }
+  } else if (msg.act === 'tsumo' && turn === seat) {
+    const winTile = hands[seat][hands[seat].length - 1];
+    const base13 = hands[seat].slice(0, -1);
+    const res = evaluateWin(hands[seat], melds[seat], kitas[seat], true, winTile, seat, false);
+    if (res) { clearGuestTimers(); handleWin(seat, seat, base13, res, true, winTile); }
+  } else if (msg.act === 'react' && pendingNetReactions[seat]) {
+    const pr = pendingNetReactions[seat];
+    pendingNetReactions[seat] = null;
+    if (msg.choice === 'ron') {
+      clearGuestTimers();
+      if (pr.ronWinners.length === 1) {
+        const rw = pr.ronWinners[0];
+        handleWin(rw.target, pr.fromPlayer, rw.baseHand, rw.winRes, false, rw.winTileObj);
+      } else {
+        handleMultiRon(pr.ronWinners, pr.fromPlayer);
+      }
+    } else if (msg.choice === 'pon') {
+      clearGuestTimers(); pendingNetReactions = [null, null, null, null];
+      executeCall(seat, pr.fromPlayer, pr.tileObj, 'pon');
+    } else if (msg.choice === 'kan') {
+      clearGuestTimers(); pendingNetReactions = [null, null, null, null];
+      executeCall(seat, pr.fromPlayer, pr.tileObj, 'kan');
+    } else if (msg.choice === 'chi' && msg.pairIds) {
+      clearGuestTimers(); pendingNetReactions = [null, null, null, null];
+      executeChi(seat, pr.fromPlayer, pr.tileObj, msg.pairIds);
+    } else {
+      if (pr.winRes) {
+        sameTurnFuriten[seat] = true;
+        if (riichiState[seat]) riichiFuriten[seat] = true;
+      }
+      const anyPending = pendingNetReactions.some(Boolean);
+      if (!anyPending && !waitingAction) {
+        clearGuestTimers();
+        const otherRons = (pr.ronWinners || []).filter(r => r.target !== seat);
+        if (otherRons.length === 1) {
+          const rw = otherRons[0];
+          handleWin(rw.target, pr.fromPlayer, rw.baseHand, rw.winRes, false, rw.winTileObj);
+        } else if (otherRons.length >= 2) {
+          handleMultiRon(otherRons, pr.fromPlayer);
+        } else if (pr.isKitaRon) {
+          drawForPlayer(pr.fromPlayer, true);
+        } else {
+          drawForPlayer((pr.fromPlayer + 1) % playerCount, false);
+        }
+      }
+    }
+  }
+}
+
+// --- ゲーム本編ロジック ---
+let scores = [35000, 35000, 35000, 35000];
+let roundNum = 1, honba = 0, kyotaku = 0;
+let dealerIdx = 0;
+let keepDealerNext = false;
+
+let wall = [], doraInds = [], uraInds = [];
+let hands = [[],[],[],[]], melds = [[],[],[],[]], rivers = [[],[],[],[]], kitas = [[],[],[],[]];
+let riichiState = [false, false, false, false];
+let riichiTurnIdx = [-1, -1, -1, -1];
+let ippatsuEligible = [false, false, false, false];
+let firstTurn = [true, true, true, true];
+let cpuThinkingStatus = [false, false, false, false];
+let lastDiscardType = ['', '', '', ''];
+
+let sameTurnFuriten = [false, false, false, false];
+let riichiFuriten = [false, false, false, false];
+let kuikaeForbiddenIds = [[], [], [], []];
+let paoMap = [{}, {}, {}, {}];
+
+let turn = 0, drawnTile = null, declaringRiichi = false, waitingAction = false, gameOver = false;
+let isRinshanDraw = false;
+let selectedSlot = null;
+
+let turnTimerId = null;
+let baseTimeLeft = 5;
+let reserveTimeLeft = 20;
+
+function getDeadWallSize() { return playerCount === 4 ? 14 : 12; }
+
+function openStartMenu() {
+  clearTurnTimer();
+  clearGuestTimers();
+  clearCpuThinkTimer();
+  document.getElementById('modal').style.display = 'none';
+  document.getElementById('game-chat-btn').style.display = 'none';
+  document.getElementById('start-modal').style.display = 'flex';
+}
+
+function startSoloMatch(mode) {
+  initAudio();
+  const myName = getEnteredPlayerName();
+  netRole = 'solo';
+  mySeat = 0;
+  seatIsHuman = [true, false, false, false];
+  seatNames = [myName, 'CPU1', 'CPU2', 'CPU3'];
+  customSeatNames = [myName, 'CPU1', 'CPU2', 'CPU3'];
+  seatProfiles = [getMyShareableProfile(), null, null, null];
+  document.getElementById('net-badge').style.display = 'none';
+  document.getElementById('game-chat-btn').style.display = 'none';
+  gameMode = mode;
+  applyBoardLayoutForPlayerCount();
+  document.getElementById('start-modal').style.display = 'none';
+  const initScore = playerCount === 4 ? 25000 : 35000;
+  scores = [initScore, initScore, initScore, initScore];
+  roundNum = 1; honba = 0; kyotaku = 0; dealerIdx = 0;
+  keepDealerNext = false; matchFinished = false;
+  reserveTimeLeft = 20;
+  startRound();
+}
+
+function clearTurnTimer() {
+  if (turnTimerId !== null) { clearInterval(turnTimerId); turnTimerId = null; }
+  const box = document.getElementById('timer-box');
+  box.textContent = `待機 (持${reserveTimeLeft}s)`;
+  box.classList.remove('using-bank', 'urgent');
+}
+
+function startTurnTimer(onTimeout) {
+  clearTurnTimer();
+  baseTimeLeft = 5;
+  updateTimerUI();
+  turnTimerId = setInterval(() => {
+    if (gameOver) { clearTurnTimer(); return; }
+    if (baseTimeLeft > 0) baseTimeLeft--;
+    else if (reserveTimeLeft > 0) reserveTimeLeft--;
+    updateTimerUI();
+    if (baseTimeLeft <= 0 && reserveTimeLeft <= 0) {
+      clearTurnTimer();
+      onTimeout();
+    }
+  }, 1000);
+}
+
+function updateTimerUI() {
+  const box = document.getElementById('timer-box');
+  box.textContent = `${baseTimeLeft}秒 + ${reserveTimeLeft}秒`;
+  box.classList.toggle('using-bank', baseTimeLeft === 0 && reserveTimeLeft > 5);
+  box.classList.toggle('urgent', baseTimeLeft === 0 && reserveTimeLeft <= 5);
+}
+
+function sortTileObjs(arr) {
+  return arr.sort((a, b) => a.id !== b.id ? a.id - b.id : (a.aka ? 1 : 0) - (b.aka ? 1 : 0));
+}
+
+function getSeatWindId(p) { return 27 + ((p - dealerIdx + playerCount) % playerCount); }
+function getDisplayName(p) { return customSeatNames[p] || seatNames[p] || (p === 0 ? 'プレイヤー' : `CPU${p}`); }
+function getPlayerLabel(p) { return `${WINDS[getSeatWindId(p) - 27]}家(${getDisplayName(p)})`; }
+
+function getRoundTitle() {
+  const names3 = ['東1局', '東2局', '東3局', '南1局', '南2局', '南3局', '西1局', '西2局', '西3局'];
+  const names4 = ['東1局', '東2局', '東3局', '東4局', '南1局', '南2局', '南3局', '南4局', '西1局', '西2局', '西3局', '西4局'];
+  const arr = playerCount === 4 ? names4 : names3;
+  return arr[(roundNum - 1) % arr.length];
+}
+
+function getRoundWindId() {
+  if (roundNum <= playerCount) return 27;
+  if (roundNum <= playerCount * 2) return 28;
+  return 29;
+}
+
+function startRound() {
+  clearTurnTimer();
+  clearGuestTimers();
+  clearCpuThinkTimer();
+  reserveTimeLeft = 20;
+  selectedSlot = null;
+  lastModalPayload = null;
+  pendingNetReactions = [null, null, null, null];
+  if (roundNum === 1 && honba === 0) kyotaku = 0;
+  document.getElementById('modal').style.display = 'none';
+
+  wall = [];
+  for (let id = 0; id < TILE_META.length; id++) {
+    if (playerCount === 3 && id >= 1 && id <= 7) continue;
+    for (let k = 0; k < 4; k++) {
+      const isAka = (k === 0 && (id === 13 || id === 22 || (playerCount === 4 && id === 4)));
+      wall.push({ id, aka: isAka });
+    }
+  }
+  for (let i = wall.length - 1; i > 0; i--) {
+    const j = Math.floor(Math.random() * (i + 1));
+    [wall[i], wall[j]] = [wall[j], wall[i]];
+  }
+
+  doraInds = [wall.shift()];
+  uraInds = [wall.shift()];
+  hands = [[], [], [], []];
+  melds = [[], [], [], []];
+  rivers = [[], [], [], []];
+  kitas = [[], [], [], []];
+  riichiState = [false, false, false, false];
+  riichiTurnIdx = [-1, -1, -1, -1];
+  ippatsuEligible = [false, false, false, false];
+  firstTurn = [true, true, true, true];
+  cpuThinkingStatus = [false, false, false, false];
+  lastDiscardType = ['', '', '', ''];
+  sameTurnFuriten = [false, false, false, false];
+  riichiFuriten = [false, false, false, false];
+  kuikaeForbiddenIds = [[], [], [], []];
+  paoMap = [{}, {}, {}, {}];
+
+  for (let p = 0; p < playerCount; p++) {
+    hands[p] = sortTileObjs(wall.splice(0, 13));
+  }
+  turn = dealerIdx;
+  drawnTile = null;
+  declaringRiichi = false;
+  waitingAction = false;
+  gameOver = false;
+  isRinshanDraw = false;
+  drawForPlayer(dealerIdx, false);
+}
+
+function isPlayerFuriten(p) {
+  if (sameTurnFuriten[p] || riichiFuriten[p]) return true;
+  let base13 = hands[p].map(t => t.id);
+  if (base13.length % 3 === 2) base13 = base13.slice(0, 13);
+  const waits = getWaitingTileIds(base13, melds[p]);
+  if (waits.length === 0) return false;
+  return waits.some(wId => rivers[p].some(r => r.tileObj.id === wId));
+}
+
+function renderMeldGroupHtml(m, ownerIdx, matchId = null, doraIds = []) {
+  const fromRel = m.fromRel !== undefined ? m.fromRel : (m.fromPlayer !== undefined ? (m.fromPlayer - ownerIdx + playerCount) % playerCount : playerCount - 1);
+  const calledPos = (fromRel === 1) ? 'right' : 'left';
+
+  if (m.type === 'ankan') {
+    const mid1 = createTileEl(m.tiles[1], '', matchId, doraIds).outerHTML;
+    const mid2 = createTileEl(m.tiles[2], '', matchId, doraIds).outerHTML;
+    return `<span class="meld-group"><span class="meld-badge ankan">暗槓</span><span class="meld-tile-back"></span>${mid1}${mid2}<span class="meld-tile-back"></span></span>`;
+  }
+  if (m.type === 'kan') {
+    const calledEl = createTileEl(m.tiles[0], 'meld-tile-called', matchId, doraIds).outerHTML;
+    const t1 = createTileEl(m.tiles[1], '', matchId, doraIds).outerHTML;
+    const t2 = createTileEl(m.tiles[2], '', matchId, doraIds).outerHTML;
+    const t3 = createTileEl(m.tiles[3], '', matchId, doraIds).outerHTML;
+    const inner = calledPos === 'left' ? `${calledEl}${t1}${t2}${t3}` : `${t1}${t2}${t3}${calledEl}`;
+    return `<span class="meld-group"><span class="meld-badge daiminkan">大明槓</span>${inner}</span>`;
+  }
+  if (m.type === 'kakan') {
+    const c1 = createTileEl(m.tiles[0], '', matchId, doraIds).outerHTML;
+    const c2 = createTileEl(m.tiles[3], '', matchId, doraIds).outerHTML;
+    const stack = `<span class="kakan-stack">${c2}${c1}</span>`;
+    const t1 = createTileEl(m.tiles[1], '', matchId, doraIds).outerHTML;
+    const t2 = createTileEl(m.tiles[2], '', matchId, doraIds).outerHTML;
+    const inner = calledPos === 'left' ? `${stack}${t1}${t2}` : `${t1}${t2}${stack}`;
+    return `<span class="meld-group"><span class="meld-badge kakan">加槓</span>${inner}</span>`;
+  }
+  if (m.type === 'chi') {
+    const calledEl = createTileEl(m.tiles[0], 'meld-tile-called', matchId, doraIds).outerHTML;
+    const rest = [...m.tiles.slice(1)].sort((a, b) => a.id - b.id);
+    const t1 = createTileEl(rest[0], '', matchId, doraIds).outerHTML;
+    const t2 = createTileEl(rest[1], '', matchId, doraIds).outerHTML;
+    return `<span class="meld-group"><span class="meld-badge chi">チー</span>${calledEl}${t1}${t2}</span>`;
+  }
+  const calledEl = createTileEl(m.tiles[0], 'meld-tile-called', matchId, doraIds).outerHTML;
+  const t1 = createTileEl(m.tiles[1], '', matchId, doraIds).outerHTML;
+  const t2 = createTileEl(m.tiles[2], '', matchId, doraIds).outerHTML;
+  const inner = calledPos === 'left' ? `${calledEl}${t1}${t2}` : `${t1}${t2}${calledEl}`;
+  return `<span class="meld-group"><span class="meld-badge pon">ポン</span>${inner}</span>`;
+}
+
+function buildAllPlayersHandsHtml(winnerIdx = -1) {
+  const doraIds = getDoraTiles(doraInds);
+  const rows = Array.from({ length: playerCount }, (_, p) => {
+    const label = getPlayerLabel(p);
+    let closed = [...hands[p]];
+    if (p === 0 && drawnTile !== null && p !== winnerIdx) closed.push(drawnTile);
+    sortTileObjs(closed);
+
+    let base13 = closed.map(t => t.id);
+    if (base13.length % 3 === 2) base13 = base13.slice(0, 13);
+    const waits = getWaitingTileIds(base13, melds[p]);
+
+    let waitHtml = '';
+    if (waits.length > 0) {
+      const icons = waits.map(id => `<span class="tile ${TILE_META[id].cls}">${TILE_META[id].sym}</span>`).join('');
+      const fTag = isPlayerFuriten(p) ? ' (フリテン)' : '';
+      waitHtml = `<span class="wait-badge">待ち: ${icons}${fTag}</span>`;
+    } else {
+      waitHtml = `<span class="wait-badge" style="background:#546e7a;">ノーテン</span>`;
+    }
+
+    const tilesHtml = closed.map(tObj => {
+      const m = TILE_META[tObj.id];
+      const isDora = doraIds.includes(tObj.id);
+      return `<span class="tile ${m.cls} ${tObj.aka ? 'aka-dora' : ''} ${isDora ? 'dora-glow' : ''}">${m.sym}</span>`;
+    }).join('');
+
+    const meldsHtml = melds[p].map(m => `<span style="margin-left:4px;">${renderMeldGroupHtml(m, p, null, doraIds)}</span>`).join('');
+
+    return `<div class="all-hands-item">
+      <div><b>${label}</b> ${waitHtml}</div>
+      <div class="all-hands-row">${tilesHtml}${meldsHtml}</div>
+    </div>`;
+  });
+  return `<div style="font-weight:bold;color:#ffd54f;margin-bottom:4px;">▼ 全員の手牌 ＆ 待ち牌</div>` + rows.join('');
+}
+
+function getWaitingTileIds(tileIds13, playerMelds) {
+  const waits = [];
+  for (let w = 0; w < 34; w++) {
+    if (playerCount === 3 && w >= 1 && w <= 7) continue;
+    if (isCompleteForm([...tileIds13, w], playerMelds)) waits.push(w);
+  }
+  return waits;
+}
+
+function getCurrentMyWaitList() {
+  const baseIds = hands[0].slice(0, 13).map(t => t.id);
+  const waits = getWaitingTileIds(baseIds, melds[0]);
+  return waits.map(wId => {
+    const { remain } = getTileFieldCounts(wId);
+    const isGenbutsu = rivers[0].some(r => r.tileObj.id === wId);
+    return { id: wId, remain, isGenbutsu };
+  });
+}
+
+function getRiichiWaitPreview(discardSlot) {
+  const full = [...hands[0]];
+  if (drawnTile !== null) full.push(drawnTile);
+  const rem = full.filter((_, idx) => {
+    if (discardSlot.isDrawn) return idx !== full.length - 1;
+    return idx !== discardSlot.index;
+  });
+  const remIds = rem.map(t => t.id);
+  const waits = getWaitingTileIds(remIds, melds[0]);
+  return waits.map(wId => {
+    const { visibleCnt } = getTileFieldCounts(wId);
+    const inMyHand = remIds.filter(id => id === wId).length;
+    const remain = Math.max(0, 4 - visibleCnt - inMyHand);
+    const isGenbutsu = rivers[0].some(r => r.tileObj.id === wId);
+    return { id: wId, remain, isGenbutsu };
+  });
+}
+
+function handleAbortiveDraw(reasonTitle, detailText) {
+  clearTurnTimer(); clearGuestTimers(); clearCpuThinkTimer();
+  gameOver = true; selectedSlot = null; keepDealerNext = true; honba++;
+  const allHandsHtml = buildAllPlayersHandsHtml(-1);
+  render(); broadcastNetState();
+  showResult(`途中流局：${reasonTitle}`, `${detailText}<br>途中流局のため<b>親の連荘（${honba}本場）</b>となります。`, [], '', '', [], false, allHandsHtml);
+}
+
+function handleExhaustiveDraw() {
+  clearTurnTimer(); clearGuestTimers(); clearCpuThinkTimer();
+  gameOver = true; selectedSlot = null;
+  const tenpaiFlags = Array.from({ length: playerCount }, (_, p) => {
+    let ids = hands[p].map(t => t.id);
+    if (ids.length % 3 === 2) ids = ids.slice(0, 13);
+    return isTenpai(ids, melds[p]);
+  });
+  const tenpaiCount = tenpaiFlags.filter(Boolean).length;
+
+  if (playerCount === 3) {
+    if (tenpaiCount === 1) { for (let p = 0; p < 3; p++) scores[p] += tenpaiFlags[p] ? 2000 : -1000; }
+    else if (tenpaiCount === 2) { for (let p = 0; p < 3; p++) scores[p] += tenpaiFlags[p] ? 1000 : -2000; }
+  } else {
+    if (tenpaiCount === 1) { for (let p = 0; p < 4; p++) scores[p] += tenpaiFlags[p] ? 3000 : -1000; }
+    else if (tenpaiCount === 2) { for (let p = 0; p < 4; p++) scores[p] += tenpaiFlags[p] ? 1500 : -1500; }
+    else if (tenpaiCount === 3) { for (let p = 0; p < 4; p++) scores[p] += tenpaiFlags[p] ? 1000 : -3000; }
+  }
+
+  keepDealerNext = tenpaiFlags[dealerIdx];
+  honba++;
+  checkMatchEndAfterRound();
+  const allHandsHtml = buildAllPlayersHandsHtml(-1);
+  render(); broadcastNetState();
+
+  const nextNote = keepDealerNext
+    ? `親（${getPlayerLabel(dealerIdx)}）がテンパイのため<b>連荘</b>します。`
+    : `親（${getPlayerLabel(dealerIdx)}）がノーテンのため<b>親番交代</b>となります。`;
+
+  showResult('流局（荒牌平局）', nextNote, [], '', '', [], false, allHandsHtml);
+}
+
+function checkKyuushuKyuuhai(tileObjs) {
+  const yaochuSet = new Set([0, 8, 9, 17, 18, 26, 27, 28, 29, 30, 31, 32, 33]);
+  const kinds = new Set();
+  tileObjs.forEach(t => { if (yaochuSet.has(t.id)) kinds.add(t.id); });
+  return kinds.size >= 9;
+}
+
+function checkSuukansanra() {
+  let totalKans = 0, kanPlayers = 0;
+  for (let p = 0; p < playerCount; p++) {
+    const cnt = melds[p].filter(m => m.type === 'kan' || m.type === 'kakan' || m.type === 'ankan').length;
+    if (cnt > 0) { totalKans += cnt; kanPlayers++; }
+  }
+  return totalKans >= 4 && kanPlayers >= 2;
+}
+
+function checkSuufonRenda() {
+  if (playerCount !== 4 || hasAnyOpenCallsAnywhere()) return false;
+  for (let p = 0; p < 4; p++) if (rivers[p].length !== 1) return false;
+  const firstId = rivers[0][0].tileObj.id;
+  if (firstId < 27 || firstId > 30) return false;
+  return rivers.slice(0, 4).every(r => r[0].tileObj.id === firstId);
+}
+
+function checkSuuchaRiichi() {
+  if (playerCount !== 4) return false;
+  return riichiState.slice(0, 4).every(Boolean);
+}
+
+function drawForPlayer(p, rinshan = false) {
+  if (gameOver) return;
+  clearTurnTimer(); clearGuestTimers(); clearCpuThinkTimer();
+  turn = p; waitingAction = false; declaringRiichi = false; selectedSlot = null; isRinshanDraw = rinshan;
+
+  if (wall.length <= getDeadWallSize()) { handleExhaustiveDraw(); return; }
+  const t = wall.pop();
+  if (p === 0) {
+    drawnTile = t;
+    render(); broadcastNetState();
+
+    const full = [...hands[0], drawnTile];
+    const winRes = evaluateWin(full, melds[0], kitas[0], true, t, 0, false);
+
+    if (autoWin && winRes) {
+      setTimeout(() => { if (turn === 0 && !gameOver) handleWin(0, 0, hands[0], winRes, true, t); }, 220);
+      return;
+    }
+    if (riichiState[0]) {
+      const canAnkan = getAnkanCandidates(full).length > 0;
+      const canKitaNow = (playerCount === 3 && t.id === 30);
+      if (!winRes && !canAnkan && !canKitaNow) {
+        setTimeout(() => { if (turn === 0 && riichiState[0] && !gameOver) executeDiscard(0, -1, true); }, 650);
+        return;
+      }
+    }
+    if (autoTsumogiri && !winRes) { checkAndExecuteAutoTsumogiri(); return; }
+
+    startTurnTimer(() => {
+      if (turn === 0 && !waitingAction && !gameOver) {
+        declaringRiichi = false;
+        if (drawnTile !== null) executeDiscard(0, -1, true);
+        else if (hands[0].length > 0) executeDiscard(0, hands[0].length - 1, false);
+      }
+    });
+  } else {
+    hands[p].push(t);
+    if (!seatIsHuman[p]) {
+      planAndRunCpuTurn(p);
+    } else {
+      render(); broadcastNetState();
+      guestTurnTimerId = setTimeout(() => {
+        if (turn === p && !gameOver && hands[p].length > 0) {
+          handleGuestActionOnHost(p, { act: 'discard', idx: hands[p].length - 1, isDrawn: true, riichi: false });
+        }
+      }, 25000);
+    }
+  }
+}
+
+function isMenzen(p) { return melds[p].every(m => m.type === 'ankan'); }
+function hasAnyOpenCallsAnywhere() {
+  return melds.slice(0, playerCount).some(arr => arr.some(m => m.type !== 'ankan'))
+    || kitas.slice(0, playerCount).some(arr => arr.length > 0);
+}
+
+function doKita() {
+  if (playerCount !== 3) return;
+  if (netRole === 'guest') { sendGuestAction({ act: 'kita' }); return; }
+  if (turn !== 0 || gameOver) return;
+  clearTurnTimer(); playSE('call'); selectedSlot = null;
+  ippatsuEligible = [false, false, false, false];
+  firstTurn = [false, false, false, false];
+  sameTurnFuriten[0] = false; kuikaeForbiddenIds[0] = [];
+
+  let northTile = null;
+  if (drawnTile && drawnTile.id === 30) { northTile = drawnTile; drawnTile = null; }
+  else {
+    const idx = hands[0].findIndex(t => t.id === 30);
+    if (idx !== -1) {
+      northTile = hands[0].splice(idx, 1)[0];
+      if (drawnTile !== null) { hands[0].push(drawnTile); sortTileObjs(hands[0]); drawnTile = null; }
+    }
+  }
+  if (!northTile) return;
+  kitas[0].push(northTile);
+  checkKitaRon(0, northTile);
+}
+
+function checkKitaRon(kitaPlayer, northTileObj) {
+  render();
+  const ronWinners = [];
+  for (let offset = 1; offset < playerCount; offset++) {
+    const target = (kitaPlayer + offset) % playerCount;
+    if (isPlayerFuriten(target)) continue;
+    const testHand = [...hands[target], northTileObj];
+    const winRes = evaluateWin(testHand, melds[target], kitas[target], false, northTileObj, target, false);
+    if (winRes) ronWinners.push({ target, baseHand: [...hands[target]], winTileObj: northTileObj, winRes });
+  }
+  if (ronWinners.length === 0) { drawForPlayer(kitaPlayer, true); return; }
+
+  const humanRon = ronWinners.find(r => r.target === 0);
+  const guestRons = ronWinners.filter(r => r.target !== 0 && seatIsHuman[r.target]);
+  if (guestRons.length > 0) {
+    guestRons.forEach(gr => {
+      pendingNetReactions[gr.target] = {
+        tileObj: northTileObj, fromPlayer: kitaPlayer, fromRel: (kitaPlayer - gr.target + playerCount) % playerCount,
+        winRes: gr.winRes, canPon: false, canKan: false, chiOptions: [], ronWinners, isKitaRon: true
+      };
+    });
+  }
+  if (humanRon) {
+    if (autoWin) {
+      if (ronWinners.length === 1) handleWin(0, kitaPlayer, humanRon.baseHand, humanRon.winRes, false, northTileObj);
+      else handleMultiRon(ronWinners, kitaPlayer);
+      return;
+    }
+    waitingAction = true;
+    renderReactionButtons(northTileObj, kitaPlayer, humanRon.winRes, false, false, [], ronWinners, false, true);
+    broadcastNetState();
+  } else if (guestRons.length > 0) {
+    broadcastNetState();
+  } else if (ronWinners.length === 1) {
+    const rw = ronWinners[0];
+    handleWin(rw.target, kitaPlayer, rw.baseHand, rw.winRes, false, rw.winTileObj);
+  } else {
+    handleMultiRon(ronWinners, kitaPlayer);
+  }
+}
+
+function doAnkan(tileId) {
+  if (turn !== 0 || gameOver) return;
+  clearTurnTimer(); playSE('call'); selectedSlot = null;
+  ippatsuEligible = [false, false, false, false];
+  firstTurn = [false, false, false, false];
+  sameTurnFuriten[0] = false; kuikaeForbiddenIds[0] = [];
+
+  const full = [...hands[0]];
+  if (drawnTile !== null) full.push(drawnTile);
+  const kanTiles = [], rem = [];
+  full.forEach(t => { if (t.id === tileId && kanTiles.length < 4) kanTiles.push(t); else rem.push(t); });
+  hands[0] = sortTileObjs(rem);
+  drawnTile = null;
+  melds[0].push({ type: 'ankan', tile: tileId, tiles: kanTiles, fromPlayer: 0 });
+  flipNewDora();
+  drawForPlayer(0, true);
+}
+
+function doKakan(playerIdx, tileId) {
+  if (gameOver) return;
+  playSE('call');
+  let addedTile = null;
+  if (playerIdx === 0) {
+    clearTurnTimer(); selectedSlot = null;
+    if (drawnTile && drawnTile.id === tileId) { addedTile = drawnTile; drawnTile = null; }
+    else {
+      const idx = hands[0].findIndex(t => t.id === tileId);
+      if (idx !== -1) addedTile = hands[0].splice(idx, 1)[0];
+      if (drawnTile !== null) { hands[0].push(drawnTile); sortTileObjs(hands[0]); drawnTile = null; }
+    }
+  } else {
+    const idx = hands[playerIdx].findIndex(t => t.id === tileId);
+    if (idx !== -1) addedTile = hands[playerIdx].splice(idx, 1)[0];
+    sortTileObjs(hands[playerIdx]);
+  }
+
+  ippatsuEligible = [false, false, false, false];
+  firstTurn = [false, false, false, false];
+  sameTurnFuriten[playerIdx] = false; kuikaeForbiddenIds[playerIdx] = [];
+
+  const ponMeld = melds[playerIdx].find(m => m.type === 'pon' && m.tile === tileId);
+  if (ponMeld && addedTile) { ponMeld.type = 'kakan'; ponMeld.tiles.push(addedTile); }
+
+  render(); broadcastNetState();
+
+  for (let offset = 1; offset < playerCount; offset++) {
+    const target = (playerIdx + offset) % playerCount;
+    if (isPlayerFuriten(target)) continue;
+    const testHand = [...hands[target], addedTile];
+    const winRes = evaluateWin(testHand, melds[target], kitas[target], false, addedTile, target, true);
+    if (winRes) {
+      if (target === 0) {
+        if (autoWin) { handleWin(0, playerIdx, hands[0], winRes, false, addedTile); return; }
+        waitingAction = true; renderChankanButton(addedTile, playerIdx, winRes); return;
+      } else if (!seatIsHuman[target]) {
+        handleWin(target, playerIdx, hands[target], winRes, false, addedTile); return;
+      }
+    }
+  }
+  flipNewDora();
+  drawForPlayer(playerIdx, true);
+}
+
+function renderChankanButton(tileObj, fromPlayer, winRes) {
+  render();
+  const bar = document.getElementById('action-bar');
+  const skipChankan = () => {
+    clearTurnTimer(); waitingAction = false;
+    sameTurnFuriten[0] = true; if (riichiState[0]) riichiFuriten[0] = true;
+    flipNewDora(); drawForPlayer(fromPlayer, true);
+  };
+  const btnRon = document.createElement('button');
+  btnRon.className = 'win';
+  btnRon.textContent = `槍槓ロン！ (${winRes.pts + honba * 300}点)`;
+  btnRon.onclick = () => handleWin(0, fromPlayer, hands[0], winRes, false, tileObj);
+  bar.appendChild(btnRon);
+
+  const btnSkip = document.createElement('button');
+  btnSkip.className = 'secondary'; btnSkip.textContent = 'スルー'; btnSkip.onclick = skipChankan;
+  bar.appendChild(btnSkip);
+
+  startTurnTimer(() => { if (waitingAction && !gameOver) skipChankan(); });
+}
+
+function flipNewDora() {
+  if (doraInds.length < 5 && wall.length > 2) {
+    doraInds.push(wall.shift());
+    uraInds.push(wall.shift());
+  }
+}
+
+function getAnkanCandidates(fullTiles) {
+  const counts = new Array(34).fill(0);
+  fullTiles.forEach(t => counts[t.id]++);
+  const res = [];
+  for (let i = 0; i < 34; i++) {
+    if (counts[i] === 4 && (!riichiState[0] || (drawnTile && drawnTile.id === i))) res.push(i);
+  }
+  return res;
+}
+
+function getKakanCandidates(playerIdx, fullTiles) {
+  if (riichiState[playerIdx] || wall.length <= getDeadWallSize() + 1) return [];
+  const res = [];
+  melds[playerIdx].forEach(m => { if (m.type === 'pon' && fullTiles.some(t => t.id === m.tile)) res.push(m.tile); });
+  return res;
+}
+
+function getChiOptions(playerIdx, tileId) {
+  if (playerCount !== 4 || riichiState[playerIdx]) return [];
+  const meta = TILE_META[tileId];
+  if (meta.suit === 'z') return [];
+  const base = meta.suit === 'm' ? 0 : (meta.suit === 'p' ? 9 : 18);
+  const n = meta.num;
+  const handIds = new Set(hands[playerIdx].map(t => t.id));
+  const options = [];
+  if (n >= 3 && handIds.has(base + n - 3) && handIds.has(base + n - 2)) options.push([base + n - 3, base + n - 2]);
+  if (n >= 2 && n <= 8 && handIds.has(base + n - 2) && handIds.has(base + n)) options.push([base + n - 2, base + n]);
+  if (n <= 7 && handIds.has(base + n) && handIds.has(base + n + 1)) options.push([base + n, base + n + 1]);
+  return options;
+}
+
+function getRiichiDiscardOptions() {
+  if (riichiState[0] || !isMenzen(0) || scores[0] < 1000 || wall.length <= getDeadWallSize() + 3) return [];
+  const full = [...hands[0]];
+  if (drawnTile !== null) full.push(drawnTile);
+  const validDiscards = new Set();
+  for (let i = 0; i < full.length; i++) {
+    const remIds = full.filter((_, idx) => idx !== i).map(t => t.id);
+    if (isTenpai(remIds, melds[0])) validDiscards.add(full[i].id);
+  }
+  return Array.from(validDiscards);
+}
+
+function isTenpai(tileIds13, playerMelds) {
+  for (let w = 0; w < 34; w++) {
+    if (playerCount === 3 && w >= 1 && w <= 7) continue;
+    if (isCompleteForm([...tileIds13, w], playerMelds)) return true;
+  }
+  return false;
+}
+
+function onTileTap(idx, isDrawn) {
+  if (turn !== 0 || waitingAction || gameOver) return;
+  const targetTile = isDrawn ? drawnTile : hands[0][idx];
+  if (riichiState[0] && !isDrawn) return;
+  if (kuikaeForbiddenIds[0].includes(targetTile.id)) return;
+  if (declaringRiichi) {
+    const valid = getRiichiDiscardOptions();
+    if (!valid.includes(targetTile.id)) return;
+  }
+  if (selectedSlot && selectedSlot.index === idx && selectedSlot.isDrawn === isDrawn) {
+    if (netRole === 'guest') {
+      selectedSlot = null;
+      sendGuestAction({ act: 'discard', idx, isDrawn, riichi: declaringRiichi });
+      declaringRiichi = false;
+    } else {
+      executeDiscard(0, idx, isDrawn);
+    }
+  } else {
+    playSE('click');
+    selectedSlot = { index: idx, isDrawn, tileId: targetTile.id };
+    render(netRole === 'guest');
+  }
+}
+
+function executeDiscard(playerIdx, idx, isDrawn) {
+  if (playerIdx !== 0) return;
+  const targetTile = isDrawn ? drawnTile : hands[0][idx];
+  if (kuikaeForbiddenIds[0].includes(targetTile.id)) return;
+
+  const didRiichi = Boolean(declaringRiichi);
+  if (didRiichi) {
+    const valid = getRiichiDiscardOptions();
+    if (!valid.includes(targetTile.id)) return;
+    riichiState[0] = true;
+    riichiTurnIdx[0] = rivers[0].length;
+    ippatsuEligible[0] = true;
+    scores[0] -= 1000;
+    kyotaku += 1000;
+    playSE('riichi');
+  } else {
+    ippatsuEligible[0] = false;
+    playSE('discard');
+  }
+
+  clearTurnTimer(); selectedSlot = null;
+  let discarded;
+  if (isDrawn) { discarded = drawnTile; drawnTile = null; }
+  else {
+    discarded = hands[0].splice(idx, 1)[0];
+    if (drawnTile !== null) { hands[0].push(drawnTile); drawnTile = null; }
+    sortTileObjs(hands[0]);
+  }
+  firstTurn[0] = false; sameTurnFuriten[0] = false; kuikaeForbiddenIds[0] = [];
+  rivers[0].push({ tileObj: discarded, isRiichi: didRiichi });
+  declaringRiichi = false;
+  afterDiscard(0, discarded);
+}
+
+function afterDiscard(fromPlayer, tileObj) {
+  render();
+
+  const ronWinners = [];
+  for (let offset = 1; offset < playerCount; offset++) {
+    const target = (fromPlayer + offset) % playerCount;
+    if (isPlayerFuriten(target)) continue;
+    const testHand = [...hands[target], tileObj];
+    const winRes = evaluateWin(testHand, melds[target], kitas[target], false, tileObj, target, false);
+    if (winRes) ronWinners.push({ target, baseHand: [...hands[target]], winTileObj: tileObj, winRes });
+  }
+
+  if (ronWinners.length > 0) {
+    const humanRon = ronWinners.find(r => r.target === 0);
+    const guestRons = ronWinners.filter(r => r.target !== 0 && seatIsHuman[r.target]);
+    if (guestRons.length > 0) {
+      guestRons.forEach(gr => {
+        pendingNetReactions[gr.target] = {
+          tileObj, fromPlayer, fromRel: (fromPlayer - gr.target + playerCount) % playerCount,
+          winRes: gr.winRes, canPon: false, canKan: false, chiOptions: [], ronWinners, isKitaRon: false
+        };
+      });
+    }
+    if (humanRon) {
+      if (autoWin) {
+        if (ronWinners.length === 1) handleWin(0, fromPlayer, humanRon.baseHand, humanRon.winRes, false, tileObj);
+        else handleMultiRon(ronWinners, fromPlayer);
+        return;
+      }
+      waitingAction = true;
+      renderReactionButtons(tileObj, fromPlayer, humanRon.winRes, false, false, [], ronWinners, false, false);
+      broadcastNetState();
+      return;
+    } else if (guestRons.length > 0) {
+      startGuestReactionTimer(fromPlayer, false);
+      broadcastNetState();
+      return;
+    } else if (ronWinners.length === 1) {
+      const rw = ronWinners[0];
+      handleWin(rw.target, fromPlayer, rw.baseHand, rw.winRes, false, rw.winTileObj);
+      return;
+    } else {
+      handleMultiRon(ronWinners, fromPlayer);
+      return;
+    }
+  }
+
+  if (checkSuukansanra()) { handleAbortiveDraw('四槓散了（スーカンサンラ）', '2人以上によって合計4回のカンが行われたため流局となりました。'); return; }
+  if (checkSuufonRenda()) { handleAbortiveDraw('四風連打（スーフーレンダ）', '1巡目に4人全員が同じ風牌を捨てたため流局となりました。'); return; }
+  if (checkSuuchaRiichi()) { handleAbortiveDraw('四家立直（スーチャリーチ）', '4人全員がリーチを宣言したため流局となりました。'); return; }
+
+  let anyHumanCall = false;
+  for (let p = 0; p < playerCount; p++) {
+    if (p === fromPlayer || !seatIsHuman[p] || riichiState[p] || wall.length <= getDeadWallSize() + 1) continue;
+    if (p === 0 && autoNoCall) continue;
+    const sameCount = hands[p].filter(t => t.id === tileObj.id).length;
+    const canPon = sameCount >= 2;
+    const canKan = sameCount >= 3;
+    const isNextSeat = ((fromPlayer + 1) % playerCount === p);
+    const chiOptions = isNextSeat ? getChiOptions(p, tileObj.id) : [];
+
+    if (canPon || chiOptions.length > 0) {
+      anyHumanCall = true;
+      if (p === 0) {
+        waitingAction = true;
+        renderReactionButtons(tileObj, fromPlayer, null, canPon, canKan, chiOptions, [], false, false);
+      } else {
+        pendingNetReactions[p] = {
+          tileObj, fromPlayer, fromRel: (fromPlayer - p + playerCount) % playerCount,
+          winRes: null, canPon, canKan, chiOptions, ronWinners: [], isKitaRon: false
+        };
+      }
+    }
+  }
+  if (anyHumanCall) {
+    if (pendingNetReactions.some(Boolean)) startGuestReactionTimer(fromPlayer, false);
+    broadcastNetState();
+    return;
+  }
+
+  for (let offset = 1; offset < playerCount; offset++) {
+    const target = (fromPlayer + offset) % playerCount;
+    if (seatIsHuman[target] || riichiState[target] || wall.length <= getDeadWallSize() + 1) continue;
+    const sameCount = hands[target].filter(t => t.id === tileObj.id).length;
+    if (sameCount >= 2 && shouldCpuCallPon(target, tileObj.id)) {
+      clearCpuThinkTimer();
+      cpuThinkingStatus[target] = true; render(); broadcastNetState();
+      const waitMs = calcCpuThinkTime(target, { hasCallOption: true });
+      cpuThinkTimerId = setTimeout(() => {
+        cpuThinkingStatus[target] = false;
+        if (!gameOver) executeCall(target, fromPlayer, tileObj, 'pon');
+      }, waitMs);
+      return;
+    }
+  }
+
+  const nextSeat = (fromPlayer + 1) % playerCount;
+  if (playerCount === 4 && !seatIsHuman[nextSeat] && !riichiState[nextSeat] && wall.length > getDeadWallSize() + 1) {
+    const chiOpts = getChiOptions(nextSeat, tileObj.id);
+    if (chiOpts.length > 0 && shouldCpuCallChi(nextSeat, tileObj.id, chiOpts)) {
+      clearCpuThinkTimer();
+      cpuThinkingStatus[nextSeat] = true; render(); broadcastNetState();
+      const waitMs = calcCpuThinkTime(nextSeat, { hasCallOption: true });
+      cpuThinkTimerId = setTimeout(() => {
+        cpuThinkingStatus[nextSeat] = false;
+        if (!gameOver) executeChi(nextSeat, fromPlayer, tileObj, chiOpts[0]);
+      }, waitMs);
+      return;
+    }
+  }
+
+  drawForPlayer((fromPlayer + 1) % playerCount, false);
+}
+
+function startGuestReactionTimer(fromPlayer, isKitaRon) {
+  clearGuestTimers();
+  guestReactionTimerId = setTimeout(() => {
+    for (let s = 1; s < playerCount; s++) {
+      if (pendingNetReactions[s]) handleGuestActionOnHost(s, { act: 'react', choice: 'skip' });
+    }
+  }, 15000);
+}
+
+function shouldCpuCallPon(p, tileId) {
+  const isYakuhai = (tileId >= 31 || tileId === getRoundWindId() || tileId === getSeatWindId(p));
+  const anyOppRiichi = Array.from({ length: playerCount }, (_, o) => o).some(o => o !== p && riichiState[o]);
+  const doraIds = getDoraTiles(doraInds);
+  const isDora = doraIds.includes(tileId);
+  if (cpuLevel === 'weak') return Math.random() < (isYakuhai ? 0.9 : 0.45);
+  if (cpuLevel === 'normal') return isYakuhai && Math.random() < 0.75;
+  if (cpuLevel === 'strong') {
+    if (anyOppRiichi && !isDora && kitas[p].length === 0) return false;
+    return isYakuhai && Math.random() < 0.9;
+  }
+  if (anyOppRiichi && !isDora && kitas[p].length < 2) return false;
+  if (!isYakuhai) return false;
+  const akaCount = hands[p].filter(t => t.aka).length;
+  const doraCount = hands[p].filter(t => doraIds.includes(t.id)).length;
+  return isDora || (akaCount + doraCount + kitas[p].length >= 1) || hands[p].length <= 7;
+}
+
+function shouldCpuCallChi(p, tileId, chiOpts) {
+  const anyOppRiichi = Array.from({ length: playerCount }, (_, o) => o).some(o => o !== p && riichiState[o]);
+  if (anyOppRiichi) return false;
+  if (cpuLevel === 'weak') return Math.random() < 0.4;
+  const isTanyaoHand = hands[p].every(t => {
+    const m = TILE_META[t.id];
+    return m.suit !== 'z' && m.num >= 2 && m.num <= 8;
+  }) && melds[p].every(m => {
+    const tm = TILE_META[m.tile];
+    return tm.suit !== 'z' && tm.num >= 2 && tm.num <= 8;
+  });
+  const tileNum = TILE_META[tileId].num;
+  if (isTanyaoHand && tileNum >= 2 && tileNum <= 8) return Math.random() < 0.7;
+  if (melds[p].length > 0 && hands[p].length <= 7) return Math.random() < 0.6;
+  return false;
+}
+
+function getDangerousTileScores(p) {
+  const danger = new Array(34).fill(0);
+  const opponents = Array.from({ length: playerCount }, (_, o) => o).filter(o => o !== p);
+  const riichiOpps = opponents.filter(o => riichiState[o]);
+  if (riichiOpps.length === 0) return danger;
+
+  const visible = new Array(34).fill(0);
+  rivers.slice(0, playerCount).forEach(r => r.forEach(item => visible[item.tileObj.id]++));
+  melds.slice(0, playerCount).forEach(mArr => mArr.forEach(m => { m.tiles.forEach(t => visible[t.id]++); }));
+  kitas.slice(0, playerCount).forEach(kArr => kArr.forEach(t => visible[t.id]++));
+  doraInds.forEach(t => visible[t.id]++);
+  hands[p].forEach(t => visible[t.id]++);
+
+  for (let id = 0; id < 34; id++) {
+    const m = TILE_META[id];
+    let d = 50;
+    const isGenbutsuAll = riichiOpps.every(o => rivers[o].some(r => r.tileObj.id === id));
+    if (isGenbutsuAll) { danger[id] = 0; continue; }
+    if (riichiOpps.some(o => rivers[o].some(r => r.tileObj.id === id))) d -= 25;
+
+    if (m.suit === 'z') {
+      if (visible[id] >= 3) d = 4;
+      else if (visible[id] === 2) d = 12;
+      else if (visible[id] === 1) d = 24;
+      else d = 38;
+    } else {
+      if (m.num === 1 || m.num === 9) d -= 14;
+      else if (m.num === 2 || m.num === 8) d -= 7;
+      else if (m.num >= 4 && m.num <= 6) d += 12;
+      const base = m.suit === 'm' ? 0 : (m.suit === 'p' ? 9 : 18);
+      const n = m.num;
+      const hasRiver = (num) => riichiOpps.every(o => rivers[o].some(r => r.tileObj.id === base + num - 1));
+      if (n === 1 && hasRiver(4)) d -= 18;
+      if (n === 9 && hasRiver(6)) d -= 18;
+      if (n === 2 && hasRiver(5)) d -= 15;
+      if (n === 8 && hasRiver(5)) d -= 15;
+      if (n === 3 && hasRiver(6)) d -= 14;
+      if (n === 7 && hasRiver(4)) d -= 14;
+      if (n === 4 && hasRiver(1) && hasRiver(7)) d -= 24;
+      if (n === 5 && hasRiver(2) && hasRiver(8)) d -= 24;
+      if (n === 6 && hasRiver(3) && hasRiver(9)) d -= 24;
+      if ((n === 1 || n === 2) && visible[base + 2] >= 4) d -= 20;
+      if ((n === 8 || n === 9) && visible[base + 6] >= 4) d -= 20;
+    }
+    danger[id] = Math.max(2, d);
+  }
+  return danger;
+}
+
+function evaluateHandShapeScore(tileObjs, p) {
+  const ids = tileObjs.map(t => t.id);
+  const counts = new Array(34).fill(0);
+  ids.forEach(id => counts[id]++);
+  const doraIds = getDoraTiles(doraInds);
+  let score = 0;
+  tileObjs.forEach(t => { if (t.aka) score += 14; if (doraIds.includes(t.id)) score += 12; });
+  for (let id = 0; id < 34; id++) {
+    if (counts[id] >= 3) score += 28;
+    else if (counts[id] === 2) {
+      const isYakuhai = (id >= 31 || id === getRoundWindId() || id === getSeatWindId(p));
+      score += isYakuhai ? 16 : 11;
+    }
+  }
+  const suits = playerCount === 4 ? ['m', 'p', 's'] : ['p', 's'];
+  suits.forEach(suit => {
+    const base = suit === 'm' ? 0 : (suit === 'p' ? 9 : 18);
+    const c = [];
+    for (let n = 0; n < 9; n++) c.push(counts[base + n]);
+    for (let n = 0; n < 9; n++) {
+      if (c[n] === 0) continue;
+      if (n >= 2 && n <= 6) score += c[n] * 4;
+      else if (n === 1 || n === 7) score += c[n] * 2;
+      if (n + 1 < 9 && c[n + 1] > 0) score += (n >= 1 && n <= 6) ? 15 : 8;
+      if (n + 2 < 9 && c[n + 2] > 0) score += 7;
+    }
+  });
+  if (ids.length === 13) {
+    const waits = getWaitingTileIds(ids, melds[p]);
+    if (waits.length > 0) score += 60 + waits.length * 10;
+  }
+  return score;
+}
+
+function executeCall(caller, fromPlayer, tileObj, type) {
+  clearTurnTimer(); clearGuestTimers(); clearCpuThinkTimer();
+  playSE('call'); waitingAction = false; pendingNetReactions = [null, null, null, null]; selectedSlot = null;
+  ippatsuEligible = [false, false, false, false];
+  firstTurn = [false, false, false, false];
+  sameTurnFuriten[caller] = false;
+
+  rivers[fromPlayer].pop();
+  const need = type === 'kan' ? 3 : 2;
+  const calledTiles = [tileObj], rem = [];
+  hands[caller].forEach(t => { if (t.id === tileObj.id && calledTiles.length < need + 1) calledTiles.push(t); else rem.push(t); });
+  hands[caller] = sortTileObjs(rem);
+  melds[caller].push({ type, tile: tileObj.id, tiles: calledTiles, fromPlayer });
+
+  const dragonTriplets = [31, 32, 33].filter(id => melds[caller].some(m => m.type !== 'chi' && m.tile === id));
+  if (dragonTriplets.length === 3 && paoMap[caller].daisangen === undefined && [31, 32, 33].includes(tileObj.id)) paoMap[caller].daisangen = fromPlayer;
+  const windTriplets = [27, 28, 29, 30].filter(id => melds[caller].some(m => m.type !== 'chi' && m.tile === id));
+  if (windTriplets.length === 4 && paoMap[caller].daisuushi === undefined && [27, 28, 29, 30].includes(tileObj.id)) paoMap[caller].daisuushi = fromPlayer;
+
+  if (type === 'kan') {
+    kuikaeForbiddenIds[caller] = []; flipNewDora(); drawForPlayer(caller, true);
+  } else {
+    kuikaeForbiddenIds[caller] = [tileObj.id]; turn = caller; drawnTile = null;
+    render(); broadcastNetState(); startPostCallDiscardFlow(caller);
+  }
+}
+
+function executeChi(caller, fromPlayer, tileObj, pairIds) {
+  clearTurnTimer(); clearGuestTimers(); clearCpuThinkTimer();
+  playSE('call'); waitingAction = false; pendingNetReactions = [null, null, null, null]; selectedSlot = null;
+  ippatsuEligible = [false, false, false, false];
+  firstTurn = [false, false, false, false];
+  sameTurnFuriten[caller] = false;
+
+  rivers[fromPlayer].pop();
+  const calledTiles = [tileObj], needIds = [...pairIds], rem = [];
+  hands[caller].forEach(t => {
+    const foundIdx = needIds.indexOf(t.id);
+    if (foundIdx !== -1) { calledTiles.push(t); needIds.splice(foundIdx, 1); }
+    else rem.push(t);
+  });
+  hands[caller] = sortTileObjs(rem);
+  const minTile = Math.min(tileObj.id, pairIds[0], pairIds[1]);
+  melds[caller].push({ type: 'chi', tile: minTile, tiles: calledTiles, fromPlayer });
+
+  const forbidden = [tileObj.id];
+  const sorted3 = [tileObj.id, pairIds[0], pairIds[1]].sort((a, b) => a - b);
+  const metaMin = TILE_META[sorted3[0]], metaMax = TILE_META[sorted3[2]];
+  if (tileObj.id === sorted3[0] && metaMax.num < 9) forbidden.push(sorted3[2] + 1);
+  if (tileObj.id === sorted3[2] && metaMin.num > 1) forbidden.push(sorted3[0] - 1);
+  kuikaeForbiddenIds[caller] = forbidden;
+
+  turn = caller; drawnTile = null;
+  render(); broadcastNetState(); startPostCallDiscardFlow(caller);
+}
+
+function startPostCallDiscardFlow(caller) {
+  if (caller === 0) {
+    startTurnTimer(() => {
+      if (turn === 0 && !waitingAction && !gameOver && hands[0].length > 0) {
+        const safeIdx = hands[0].findIndex(t => !kuikaeForbiddenIds[0].includes(t.id));
+        executeDiscard(0, safeIdx !== -1 ? safeIdx : 0, false);
+      }
+    });
+  } else if (!seatIsHuman[caller]) {
+    planAndRunCpuDiscard(caller, true);
+  } else {
+    guestTurnTimerId = setTimeout(() => {
+      if (turn === caller && !gameOver && hands[caller].length > 0) {
+        const safeIdx = hands[caller].findIndex(t => !kuikaeForbiddenIds[caller].includes(t.id));
+        handleGuestActionOnHost(caller, { act: 'discard', idx: safeIdx !== -1 ? safeIdx : 0, isDrawn: false, riichi: false });
+      }
+    }, 25000);
+  }
+}
+
+function planAndRunCpuTurn(p) {
+  if (gameOver) return;
+  clearCpuThinkTimer();
+
+  if (firstTurn[p] && !hasAnyOpenCallsAnywhere() && checkKyuushuKyuuhai(hands[p])) {
+    if (!isTenpai(hands[p].slice(0, 13).map(t => t.id), [])) {
+      cpuThinkingStatus[p] = true; render(); broadcastNetState();
+      const waitMs = calcCpuThinkTime(p, { isKyuushu: true });
+      cpuThinkTimerId = setTimeout(() => {
+        cpuThinkingStatus[p] = false;
+        if (!gameOver && turn === p) handleAbortiveDraw('九種九牌', `${getPlayerLabel(p)} が第1ツモで九種九牌を宣言しました。`);
+      }, waitMs);
+      return;
+    }
+  }
+
+  if (playerCount === 3 && hands[p].some(t => t.id === 30) && wall.length > getDeadWallSize() + 1) {
+    cpuThinkingStatus[p] = true; render(); broadcastNetState();
+    const waitMs = calcCpuThinkTime(p, { isKita: true });
+    cpuThinkTimerId = setTimeout(() => {
+      cpuThinkingStatus[p] = false;
+      if (gameOver || turn !== p) return;
+      playSE('call');
+      const idx = hands[p].findIndex(t => t.id === 30);
+      const northTile = hands[p].splice(idx, 1)[0];
+      kitas[p].push(northTile);
+      ippatsuEligible = [false, false, false, false];
+      firstTurn = [false, false, false, false];
+      sameTurnFuriten[p] = false;
+      checkKitaRon(p, northTile);
+    }, waitMs);
+    return;
+  }
+
+  const lastDrawn = hands[p][hands[p].length - 1];
+  const winRes = evaluateWin(hands[p], melds[p], kitas[p], true, lastDrawn, p, false);
+  if (winRes) {
+    cpuThinkingStatus[p] = true; render(); broadcastNetState();
+    const waitMs = calcCpuThinkTime(p, { isWin: true });
+    cpuThinkTimerId = setTimeout(() => {
+      cpuThinkingStatus[p] = false;
+      if (gameOver || turn !== p) return;
+      const base13 = hands[p].slice(0, -1);
+      handleWin(p, p, base13, winRes, true, lastDrawn);
+    }, waitMs);
+    return;
+  }
+
+  if (riichiState[p]) {
+    const waitMs = calcCpuThinkTime(p, { isRiichiAuto: true });
+    render(); broadcastNetState();
+    cpuThinkTimerId = setTimeout(() => {
+      if (gameOver || turn !== p) return;
+      playSE('discard');
+      const discarded = hands[p].pop();
+      lastDiscardType[p] = 'ツモ切り';
+      sameTurnFuriten[p] = false;
+      rivers[p].push({ tileObj: discarded, isRiichi: false });
+      afterDiscard(p, discarded);
+    }, waitMs);
+    return;
+  }
+
+  const kakanList = getKakanCandidates(p, hands[p]);
+  if (kakanList.length > 0) {
+    const kakanProb = cpuLevel === 'god' ? 0.35 : (cpuLevel === 'strong' ? 0.55 : 0.75);
+    if (Math.random() < kakanProb) {
+      cpuThinkingStatus[p] = true; render(); broadcastNetState();
+      const waitMs = calcCpuThinkTime(p, { hasCallOption: true });
+      cpuThinkTimerId = setTimeout(() => {
+        cpuThinkingStatus[p] = false;
+        if (!gameOver && turn === p) doKakan(p, kakanList[0]);
+      }, waitMs);
+      return;
+    }
+  }
+
+  planAndRunCpuDiscard(p, false);
+}
+
+function planAndRunCpuDiscard(p, isAfterCall = false) {
+  if (gameOver) return;
+  clearCpuThinkTimer();
+
+  const anyOppRiichi = Array.from({ length: playerCount }, (_, o) => o).some(o => o !== p && riichiState[o]);
+  const dangerMap = getDangerousTileScores(p);
+  const forbidden = kuikaeForbiddenIds[p];
+  const drawnSlotIdx = hands[p].length - 1;
+
+  let chosenIdx = -1;
+  let doRiichi = false;
+
+  if (!isAfterCall && !riichiState[p] && isMenzen(p) && scores[p] >= 1000 && wall.length > getDeadWallSize() + 4) {
+    let bestRiichiIdx = -1, bestRiichiScore = -999;
+    for (let i = 0; i < hands[p].length; i++) {
+      if (forbidden.includes(hands[p][i].id)) continue;
+      const remObjs = hands[p].filter((_, idx) => idx !== i);
+      const remIds = remObjs.map(t => t.id);
+      const waits = getWaitingTileIds(remIds, melds[p]);
+      if (waits.length === 0) continue;
+
+      const discId = hands[p][i].id;
+      const dScore = dangerMap[discId];
+      if (cpuLevel === 'weak' || cpuLevel === 'normal') { bestRiichiIdx = i; break; }
+      else if (cpuLevel === 'strong') {
+        const sc = waits.length * 10 - dScore * 0.5;
+        if (sc > bestRiichiScore) { bestRiichiScore = sc; bestRiichiIdx = i; }
+      } else {
+        const hasDora = remObjs.some(t => t.aka || getDoraTiles(doraInds).includes(t.id)) || kitas[p].length > 0;
+        if (anyOppRiichi && dScore >= 45 && waits.length === 1 && !hasDora) continue;
+        const sc = waits.length * 15 - dScore * 0.8 + (hasDora ? 10 : 0);
+        if (sc > bestRiichiScore) { bestRiichiScore = sc; bestRiichiIdx = i; }
+      }
+    }
+    if (bestRiichiIdx !== -1) { chosenIdx = bestRiichiIdx; doRiichi = true; }
+  }
+
+  if (chosenIdx === -1) {
+    if (cpuLevel === 'weak') {
+      let minScore = 999;
+      const handIds = hands[p].map(t => t.id);
+      hands[p].forEach((tObj, i) => {
+        if (forbidden.includes(tObj.id)) return;
+        const t = tObj.id, m = TILE_META[t];
+        let sc = (handIds.filter(x => x === t).length - 1) * 8;
+        if (m.suit !== 'z' && ((m.num > 1 && handIds.includes(t - 1)) || (m.num < 9 && handIds.includes(t + 1)))) sc += 5;
+        sc += Math.random() * 14;
+        if (sc < minScore) { minScore = sc; chosenIdx = i; }
+      });
+    } else if (cpuLevel === 'normal') {
+      let minScore = 999;
+      const handIds = hands[p].map(t => t.id);
+      hands[p].forEach((tObj, i) => {
+        if (forbidden.includes(tObj.id)) return;
+        const t = tObj.id, m = TILE_META[t];
+        let sc = tObj.aka ? 5 : 0;
+        sc += (handIds.filter(x => x === t).length - 1) * 10;
+        if (m.suit !== 'z') {
+          if (m.num > 1 && handIds.includes(t - 1)) sc += 6;
+          if (m.num < 9 && handIds.includes(t + 1)) sc += 6;
+          if (m.num > 2 && handIds.includes(t - 2)) sc += 3;
+          if (m.num < 8 && handIds.includes(t + 2)) sc += 3;
+          if (m.num >= 3 && m.num <= 7) sc += 2;
+        } else if (t >= 31 || t === getRoundWindId() || t === getSeatWindId(p)) sc += 2;
+        sc += Math.random() * 1.5;
+        if (sc < minScore) { minScore = sc; chosenIdx = i; }
+      });
+    } else {
+      let bestTotalScore = -99999;
+      const myTenpai = isTenpai(hands[p].slice(0, 13).map(t => t.id), melds[p]);
+      const myValue = hands[p].filter(t => t.aka || getDoraTiles(doraInds).includes(t.id)).length + kitas[p].length;
+      const fullFoldMode = (cpuLevel === 'god' && anyOppRiichi && !myTenpai && myValue <= 1);
+      for (let i = 0; i < hands[p].length; i++) {
+        const discObj = hands[p][i];
+        if (forbidden.includes(discObj.id)) continue;
+        const remObjs = hands[p].filter((_, idx) => idx !== i);
+        const shapeScore = evaluateHandShapeScore(remObjs, p);
+        const dScore = dangerMap[discObj.id];
+        let totalScore = fullFoldMode ? (-dScore * 20 + shapeScore * 0.2)
+          : (anyOppRiichi ? (shapeScore - dScore * ((cpuLevel === 'god') ? 3.5 : 1.8)) : (shapeScore + Math.random() * (cpuLevel === 'god' ? 0.2 : 1.0)));
+        if (totalScore > bestTotalScore) { bestTotalScore = totalScore; chosenIdx = i; }
+      }
+    }
+  }
+
+  if (chosenIdx === -1) chosenIdx = 0;
+  const isTsumogiri = (!isAfterCall && chosenIdx === drawnSlotIdx);
+  const discId = hands[p][chosenIdx].id;
+  const thinkMs = calcCpuThinkTime(p, {
+    isTsumogiri, isRiichiTurn: doRiichi, dangerScore: dangerMap[discId] || 0, turnCount: rivers[p].length + 1
+  });
+
+  cpuThinkingStatus[p] = (thinkMs >= 1350);
+  render(); broadcastNetState();
+
+  cpuThinkTimerId = setTimeout(() => {
+    cpuThinkingStatus[p] = false;
+    if (gameOver || turn !== p) return;
+    lastDiscardType[p] = isTsumogiri ? 'ツモ切り' : '手出し';
+    if (doRiichi) {
+      playSE('riichi'); riichiState[p] = true; riichiTurnIdx[p] = rivers[p].length;
+      ippatsuEligible[p] = true; scores[p] -= 1000; kyotaku += 1000;
+    } else {
+      ippatsuEligible[p] = false; playSE('discard');
+    }
+    const discarded = hands[p].splice(chosenIdx, 1)[0];
+    sortTileObjs(hands[p]);
+    firstTurn[p] = false; sameTurnFuriten[p] = false; kuikaeForbiddenIds[p] = [];
+    rivers[p].push({ tileObj: discarded, isRiichi: doRiichi });
+    afterDiscard(p, discarded);
+  }, thinkMs);
+}
+
+function findAllDecompositions(closedIds, playerMelds) {
+  const results = [];
+  const counts = new Array(34).fill(0);
+  closedIds.forEach(t => counts[t]++);
+  const needed = 4 - playerMelds.length;
+  const fixedMentsu = playerMelds.map(m => ({
+    type: m.type === 'pon' ? 'koutsu' : (m.type === 'chi' ? 'shuntsu' : 'kantsu'),
+    tile: m.tile, open: m.type !== 'ankan'
+  }));
+  function backtrack(remNeeded, currentMentsu, jantai) {
+    if (remNeeded === 0) { results.push({ jantai, mentsu: [...fixedMentsu, ...currentMentsu] }); return; }
+    const i = counts.findIndex(c => c > 0);
+    if (i === -1) return;
+    if (counts[i] >= 3) {
+      counts[i] -= 3; currentMentsu.push({ type: 'koutsu', tile: i, open: false });
+      backtrack(remNeeded - 1, currentMentsu, jantai); currentMentsu.pop(); counts[i] += 3;
+    }
+    const m = TILE_META[i];
+    if (m.suit !== 'z' && m.num <= 7 && counts[i+1] > 0 && counts[i+2] > 0) {
+      counts[i]--; counts[i+1]--; counts[i+2]--;
+      currentMentsu.push({ type: 'shuntsu', tile: i, open: false });
+      backtrack(remNeeded - 1, currentMentsu, jantai); currentMentsu.pop();
+      counts[i]++; counts[i+1]++; counts[i+2]++;
+    }
+  }
+  for (let j = 0; j < 34; j++) {
+    if (counts[j] >= 2) { counts[j] -= 2; backtrack(needed, [], j); counts[j] += 2; }
+  }
+  return results;
+}
+
+function isCompleteForm(closedIds, playerMelds) {
+  if (playerMelds.length === 0) {
+    const counts = new Array(34).fill(0);
+    closedIds.forEach(t => counts[t]++);
+    if (counts.filter(c => c === 2).length === 7) return true;
+    const yaochu = [0, 8, 9, 17, 18, 26, 27, 28, 29, 30, 31, 32, 33];
+    if (yaochu.every(id => counts[id] >= 1) && closedIds.every(t => yaochu.includes(t))) return true;
+  }
+  return findAllDecompositions(closedIds, playerMelds).length > 0;
+}
+
+function getDoraTiles(indObjList) { return indObjList.map(ind => TILE_META[ind.id].next); }
+function getAllMeldIds(playerMelds) {
+  const arr = [];
+  playerMelds.forEach(m => { if (m.type === 'chi') arr.push(m.tile, m.tile + 1, m.tile + 2); else arr.push(m.tile, m.tile, m.tile); });
+  return arr;
+}
+
+function checkYakuman(closedObjs, playerMelds, isTsumo, winTileObj, playerIdx, decomps) {
+  const closedIds = closedObjs.map(t => t.id), winTile = winTileObj.id;
+  const menzen = playerMelds.every(m => m.type === 'ankan');
+  const allIds = [...closedIds, ...getAllMeldIds(playerMelds)];
+  const counts = new Array(34).fill(0);
+  allIds.forEach(t => counts[t]++);
+  const yaku = []; let mult = 0, paoTarget = null;
+  const anyCallsAnywhere = hasAnyOpenCallsAnywhere();
+
+  if (firstTurn[playerIdx] && rivers[playerIdx].length === 0 && !anyCallsAnywhere) {
+    if (isTsumo && playerIdx === dealerIdx) { yaku.push('天和 (役満)'); mult += 1; }
+    else if (isTsumo && playerIdx !== dealerIdx) { yaku.push('地和 (役満)'); mult += 1; }
+    else if (!isTsumo && playerIdx !== dealerIdx) { yaku.push('人和 (役満)'); mult += 1; }
+  }
+  if (playerMelds.length === 0) {
+    const yaochu = [0, 8, 9, 17, 18, 26, 27, 28, 29, 30, 31, 32, 33];
+    if (yaochu.every(id => counts[id] >= 1) && closedIds.every(t => yaochu.includes(t))) {
+      const remCounts = [...counts]; remCounts[winTile]--;
+      if (yaochu.every(id => remCounts[id] === 1)) { yaku.push('国士無双十三面待ち (ダブル役満)'); mult += 2; }
+      else { yaku.push('国士無双 (役満)'); mult += 1; }
+    }
+    const suits = new Set(closedIds.map(t => TILE_META[t].suit));
+    if (suits.size === 1 && !suits.has('z')) {
+      const suit = Array.from(suits)[0];
+      const baseId = suit === 'm' ? 0 : (suit === 'p' ? 9 : 18);
+      if (counts[baseId] >= 3 && counts[baseId + 8] >= 3 && [1,2,3,4,5,6,7].every(o => counts[baseId + o] >= 1)) {
+        const remCounts = [...counts]; remCounts[winTile]--;
+        if (remCounts[baseId] === 3 && remCounts[baseId + 8] === 3 && [1,2,3,4,5,6,7].every(o => remCounts[baseId + o] === 1)) { yaku.push('純正九蓮宝燈 (ダブル役満)'); mult += 2; }
+        else { yaku.push('九蓮宝燈 (役満)'); mult += 1; }
+      }
+    }
+  }
+  if (counts[31] >= 3 && counts[32] >= 3 && counts[33] >= 3) {
+    yaku.push('大三元 (役満)'); mult += 1;
+    if (paoMap[playerIdx].daisangen !== undefined) paoTarget = paoMap[playerIdx].daisangen;
+  }
+  const windTriplets = [27, 28, 29, 30].filter(id => counts[id] >= 3).length;
+  const windPairs = [27, 28, 29, 30].filter(id => counts[id] === 2).length;
+  if (windTriplets === 4) {
+    yaku.push('大四喜 (ダブル役満)'); mult += 2;
+    if (paoMap[playerIdx].daisuushi !== undefined) paoTarget = paoMap[playerIdx].daisuushi;
+  } else if (windTriplets === 3 && windPairs === 1) { yaku.push('小四喜 (役満)'); mult += 1; }
+
+  if (allIds.every(t => TILE_META[t].suit === 'z')) { yaku.push('字一色 (役満)'); mult += 1; }
+  const greenSet = new Set([19, 20, 21, 23, 25, 32]);
+  if (allIds.every(t => greenSet.has(t))) {
+    if (enableLocalYakuman && counts[32] === 0) { yaku.push('万緑一色 (ローカル役満)'); mult += 1; }
+    else { yaku.push('緑一色 (役満)'); mult += 1; }
+  }
+  const terminalSet = new Set([0, 8, 9, 17, 18, 26]);
+  if (allIds.every(t => terminalSet.has(t))) { yaku.push('清老頭 (役満)'); mult += 1; }
+  const kanCount = playerMelds.filter(m => m.type === 'kan' || m.type === 'kakan' || m.type === 'ankan').length;
+  if (kanCount === 4) { yaku.push('四槓子 (役満)'); mult += 1; }
+
+  if (menzen && decomps.length > 0) {
+    let bestSuuankou = 0;
+    for (const d of decomps) {
+      const koutsuList = d.mentsu.filter(m => m.type !== 'shuntsu');
+      if (koutsuList.length !== 4) continue;
+      let ankou = 0;
+      koutsuList.forEach(k => {
+        if (!k.open) {
+          if (!isTsumo && k.tile === winTile && closedIds.filter(x => x === winTile).length === 3) return;
+          ankou++;
+        }
+      });
+      if (ankou === 4) bestSuuankou = Math.max(bestSuuankou, d.jantai === winTile ? 2 : 1);
+    }
+    if (bestSuuankou === 2) { yaku.push('四暗刻単騎待ち (ダブル役満)'); mult += 2; }
+    else if (bestSuuankou === 1) { yaku.push('四暗刻 (役満)'); mult += 1; }
+  }
+  if (enableLocalYakuman) {
+    if (menzen && [1,2,3,4,5,6,7].every(id => counts[id] === 2)) { yaku.push('大数隣 (ローカル役満)'); mult += 1; }
+    if (menzen && [10,11,12,13,14,15,16].every(id => counts[id] === 2)) { yaku.push('大車輪 (ローカル役満)'); mult += 1; }
+    if (menzen && [19,20,21,22,23,24,25].every(id => counts[id] === 2)) { yaku.push('大竹林 (ローカル役満)'); mult += 1; }
+    const beniSet = new Set([18, 22, 24, 26, 33]);
+    if (allIds.every(t => beniSet.has(t))) { yaku.push('紅孔雀 (ローカル役満)'); mult += 1; }
+    if (counts[27] >= 3 && counts[30] >= 3 && [9,10,11,12,13,14,15,16,17].every(id => counts[id] >= 1)) {
+      yaku.push('東北新幹線 (ローカル役満)'); mult += 1;
+    }
+  }
+  if (mult === 0) return null;
+  const dealerMult = (playerIdx === dealerIdx) ? 1.5 : 1.0;
+  const pts = Math.round(32000 * mult * dealerMult / 100) * 100;
+  return { yaku, han: 13 * mult, pts, isYakuman: true, paoTarget };
+}
+
+function evaluateWin(closedObjs, playerMelds, kitaObjs, isTsumo, winTileObj, playerIdx, isChankan = false) {
+  const closedIds = closedObjs.map(t => t.id), winTile = winTileObj.id;
+  if (!isCompleteForm(closedIds, playerMelds)) return null;
+  const decomps = findAllDecompositions(closedIds, playerMelds);
+  const yakumanRes = checkYakuman(closedObjs, playerMelds, isTsumo, winTileObj, playerIdx, decomps);
+  if (yakumanRes) return yakumanRes;
+
+  const menzen = playerMelds.every(m => m.type === 'ankan');
+  const allIds = [...closedIds, ...getAllMeldIds(playerMelds)];
+  const counts = new Array(34).fill(0);
+  allIds.forEach(t => counts[t]++);
+  const seatWind = getSeatWindId(playerIdx), roundWind = getRoundWindId();
+  const isLastTile = wall.length <= getDeadWallSize();
+
+  const baseYaku = []; let baseHan = 0;
+  if (riichiState[playerIdx]) {
+    if (riichiTurnIdx[playerIdx] === 0) { baseYaku.push('ダブル立直 (2翻)'); baseHan += 2; }
+    else { baseYaku.push('立直 (1翻)'); baseHan += 1; }
+    if (ippatsuEligible[playerIdx]) { baseYaku.push('一発 (1翻)'); baseHan += 1; }
+  }
+  if (isTsumo && menzen) { baseYaku.push('門前清自摸和 (1翻)'); baseHan += 1; }
+  if (isTsumo && isRinshanDraw) { baseYaku.push('嶺上開花 (1翻)'); baseHan += 1; }
+  if (!isTsumo && isChankan) { baseYaku.push('槍槓 (1翻)'); baseHan += 1; }
+  if (isLastTile && !isRinshanDraw && !isChankan) {
+    if (isTsumo) { baseYaku.push('海底摸月 (1翻)'); baseHan += 1; }
+    else { baseYaku.push('河底撈魚 (1翻)'); baseHan += 1; }
+  }
+  const isTerminalOrHonor = id => { const m = TILE_META[id]; return m.suit === 'z' || m.num === 1 || m.num === 9; };
+  if (allIds.every(t => !isTerminalOrHonor(t))) { baseYaku.push('断么九 (1翻)'); baseHan += 1; }
+  const suits = new Set(allIds.map(t => TILE_META[t].suit));
+  if (suits.size === 1 && !suits.has('z')) { const h = menzen ? 6 : 5; baseYaku.push(`清一色 (${h}翻)`); baseHan += h; }
+  else if (suits.size === 2 && suits.has('z')) { const h = menzen ? 3 : 2; baseYaku.push(`混一色 (${h}翻)`); baseHan += h; }
+  if (allIds.every(t => isTerminalOrHonor(t))) { baseYaku.push('混老頭 (2翻)'); baseHan += 2; }
+
+  const sangenTriplets = [31, 32, 33].filter(id => counts[id] >= 3).length;
+  const sangenPairs = [31, 32, 33].filter(id => counts[id] === 2).length;
+  if (sangenTriplets === 2 && sangenPairs === 1) { baseYaku.push('小三元 (2翻)'); baseHan += 2; }
+  if (counts[31] >= 3) { baseYaku.push('役牌 白 (1翻)'); baseHan += 1; }
+  if (counts[32] >= 3) { baseYaku.push('役牌 發 (1翻)'); baseHan += 1; }
+  if (counts[33] >= 3) { baseYaku.push('役牌 中 (1翻)'); baseHan += 1; }
+  if (counts[roundWind] >= 3) { baseYaku.push(`場風 ${WINDS[roundWind - 27]} (1翻)`); baseHan += 1; }
+  if (counts[seatWind] >= 3) { baseYaku.push(`自風 ${WINDS[seatWind - 27]} (1翻)`); baseHan += 1; }
+  const kanCount = playerMelds.filter(m => m.type === 'kan' || m.type === 'kakan' || m.type === 'ankan').length;
+  if (kanCount === 3) { baseYaku.push('三槓子 (2翻)'); baseHan += 2; }
+
+  let bestResult = null;
+  if (playerMelds.length === 0) {
+    const cCounts = new Array(34).fill(0);
+    closedIds.forEach(t => cCounts[t]++);
+    if (cCounts.filter(c => c === 2).length === 7) bestResult = { yaku: [...baseYaku, '七対子 (2翻)'], han: baseHan + 2 };
+  }
+  for (const d of decomps) {
+    const y = [...baseYaku]; let h = baseHan;
+    const shuntsuList = d.mentsu.filter(m => m.type === 'shuntsu');
+    const koutsuList = d.mentsu.filter(m => m.type !== 'shuntsu');
+    if (koutsuList.length === 4) { y.push('対々和 (2翻)'); h += 2; }
+    let ankou = 0;
+    koutsuList.forEach(k => {
+      if (!k.open) {
+        if (!isTsumo && k.tile === winTile && closedIds.filter(x => x === winTile).length === 3) {
+          if (!shuntsuList.some(s => winTile >= s.tile && winTile <= s.tile + 2)) return;
+        }
+        ankou++;
+      }
+    });
+    if (ankou === 3) { y.push('三暗刻 (2翻)'); h += 2; }
+    const j = d.jantai;
+    const isYakuhaiPair = (j >= 31 || j === roundWind || j === seatWind);
+    if (menzen && shuntsuList.length === 4 && !isYakuhaiPair) {
+      const isRyanmen = shuntsuList.some(s => { const num = TILE_META[s.tile].num; return (s.tile === winTile && num <= 6) || (s.tile + 2 === winTile && num >= 2); });
+      if (isRyanmen) { y.push('平和 (1翻)'); h += 1; }
+    }
+    if (menzen && shuntsuList.length >= 2) {
+      const sMap = {}; shuntsuList.forEach(s => sMap[s.tile] = (sMap[s.tile] || 0) + 1);
+      const pairs = Object.values(sMap).filter(v => v >= 2).length;
+      if (pairs === 2) { y.push('二盃口 (3翻)'); h += 3; }
+      else if (pairs === 1) { y.push('一盃口 (1翻)'); h += 1; }
+    }
+    const sTiles = new Set(shuntsuList.map(s => s.tile));
+    if ((sTiles.has(0) && sTiles.has(3) && sTiles.has(6)) || (sTiles.has(9) && sTiles.has(12) && sTiles.has(15)) || (sTiles.has(18) && sTiles.has(21) && sTiles.has(24))) {
+      const ih = menzen ? 2 : 1; y.push(`一気通貫 (${ih}翻)`); h += ih;
+    }
+    for (let offset = 0; offset < 7; offset++) {
+      if (sTiles.has(offset) && sTiles.has(9 + offset) && sTiles.has(18 + offset)) {
+        const sh = menzen ? 2 : 1; y.push(`三色同順 (${sh}翻)`); h += sh; break;
+      }
+    }
+    const kTiles = new Set(koutsuList.map(k => k.tile));
+    for (let offset = 0; offset < 9; offset++) {
+      if (kTiles.has(offset) && kTiles.has(9 + offset) && kTiles.has(18 + offset)) { y.push('三色同刻 (2翻)'); h += 2; break; }
+    }
+    if (!allIds.every(t => isTerminalOrHonor(t))) {
+      const jIsYaochu = isTerminalOrHonor(d.jantai);
+      const allMentsuYaochu = d.mentsu.every(m => m.type !== 'shuntsu' ? isTerminalOrHonor(m.tile) : (TILE_META[m.tile].num === 1 || TILE_META[m.tile].num === 7));
+      if (jIsYaochu && allMentsuYaochu) {
+        if (allIds.every(t => TILE_META[t].suit !== 'z')) { const jh = menzen ? 3 : 2; y.push(`純全帯么九 (${jh}翻)`); h += jh; }
+        else { const ch = menzen ? 2 : 1; y.push(`混全帯么九 (${ch}翻)`); h += ch; }
+      }
+    }
+    if (!bestResult || h > bestResult.han) bestResult = { yaku: y, han: h };
+  }
+
+  if (!bestResult || bestResult.han === 0) return null;
+  const fullObjs = [...closedObjs];
+  playerMelds.forEach(m => fullObjs.push(...m.tiles));
+
+  const doraList = getDoraTiles(doraInds);
+  let doraCount = 0;
+  fullObjs.forEach(t => doraList.forEach(d => { if (t.id === d) doraCount++; }));
+  if (doraCount > 0) { bestResult.yaku.push(`ドラ (${doraCount}翻)`); bestResult.han += doraCount; }
+
+  let akaCount = fullObjs.filter(t => t.aka).length;
+  if (akaCount > 0) { bestResult.yaku.push(`赤ドラ (${akaCount}翻)`); bestResult.han += akaCount; }
+
+  if (riichiState[playerIdx]) {
+    const uraList = getDoraTiles(uraInds);
+    let uraCount = 0;
+    fullObjs.forEach(t => uraList.forEach(u => { if (t.id === u) uraCount++; }));
+    if (uraCount > 0) { bestResult.yaku.push(`裏ドラ (${uraCount}翻)`); bestResult.han += uraCount; }
+  }
+  if (kitaObjs.length > 0) { bestResult.yaku.push(`抜きドラ北 (${kitaObjs.length}翻)`); bestResult.han += kitaObjs.length; }
+
+  const mult = (playerIdx === dealerIdx) ? 1.5 : 1.0;
+  let basePts = 0;
+  const h = bestResult.han;
+  if (h >= 13) basePts = 32000;
+  else if (h >= 11) basePts = 24000;
+  else if (h >= 8) basePts = 16000;
+  else if (h >= 6) basePts = 12000;
+  else if (h >= 4) basePts = 8000;
+  else if (h === 3) basePts = 4000;
+  else if (h === 2) basePts = 2000;
+  else basePts = 1000;
+
+  return { yaku: bestResult.yaku, han: h, pts: Math.round(basePts * mult / 100) * 100, isYakuman: false, paoTarget: null };
+}
+
+function handleWin(winner, loser, base13Objs, res, isTsumo, winTileObj) {
+  clearTurnTimer(); clearGuestTimers(); clearCpuThinkTimer();
+  playSE('win'); gameOver = true; waitingAction = false; selectedSlot = null;
+  const honbaBonus = honba * 300;
+  const totalPts = res.pts + honbaBonus + kyotaku;
+
+  if (winner === 0) {
+    recordBestWinningHand(totalPts, res.han, res.isYakuman, res.yaku, base13Objs, winTileObj, melds[0]);
+    if (res.isYakuman) recordYakumanAchieved(res.yaku);
+  }
+
+  if (isTsumo) {
+    if (res.paoTarget !== null && res.paoTarget !== winner) {
+      scores[res.paoTarget] -= (res.pts + honbaBonus);
+    } else if (playerCount === 3) {
+      const share = Math.ceil((res.pts + honbaBonus) / 2 / 100) * 100;
+      for (let p = 0; p < 3; p++) if (p !== winner) scores[p] -= share;
+    } else {
+      const total = res.pts + honbaBonus;
+      if (winner === dealerIdx) {
+        const eachPay = Math.ceil((total / 3) / 100) * 100;
+        for (let p = 0; p < 4; p++) if (p !== winner) scores[p] -= eachPay;
+      } else {
+        const dealerPay = Math.ceil((total * 0.5) / 100) * 100;
+        const childPay = Math.ceil((total * 0.25) / 100) * 100;
+        for (let p = 0; p < 4; p++) {
+          if (p === winner) continue;
+          scores[p] -= (p === dealerIdx) ? dealerPay : childPay;
+        }
+      }
+    }
+  } else {
+    if (res.paoTarget !== null && res.paoTarget !== winner && res.paoTarget !== loser) {
+      const half = Math.ceil((res.pts / 2) / 100) * 100;
+      scores[res.paoTarget] -= half;
+      scores[loser] -= (res.pts - half + honbaBonus);
+    } else {
+      scores[loser] -= (res.pts + honbaBonus);
+    }
+  }
+  scores[winner] += totalPts;
+  kyotaku = 0;
+
+  if (winner === dealerIdx) { keepDealerNext = true; honba++; }
+  else { keepDealerNext = false; honba = 0; }
+  checkMatchEndAfterRound();
+
+  const sortedBase = sortTileObjs([...base13Objs]);
+  const fullHandDisplay = [...sortedBase, winTileObj];
+  melds[winner].forEach(m => m.tiles.forEach(t => fullHandDisplay.push(t)));
+
+  const uraStr = riichiState[winner] ? `裏ドラ表示牌: ${uraInds.map(u => TILE_META[u.id].sym).join(' ')}` : '';
+  const typeText = isTsumo ? 'ツモ' : `ロン (放銃: ${getPlayerLabel(loser)})`;
+  const rankLabel = res.isYakuman ? '【役満】' : (res.han >= 13 ? `${res.han}翻【数え役満】` : `${res.han}翻`);
+  const honbaNote = honbaBonus > 0 ? ` (本場+${honbaBonus})` : '';
+
+  const winRecordData = {
+    pts: totalPts, han: res.han, isYakuman: res.isYakuman, yaku: res.yaku,
+    base13: base13Objs, winTile: winTileObj, melds: melds[winner]
+  };
+
+  render();
+  showResult(`${getPlayerLabel(winner)} の${typeText}！`, res.yaku.join('<br>'), fullHandDisplay, `${rankLabel} ${totalPts}点${honbaNote}`, uraStr, [], true, '', winner, winRecordData);
+  broadcastNetState();
+}
+
+function handleMultiRon(ronWinners, loser) {
+  clearTurnTimer(); clearGuestTimers(); clearCpuThinkTimer();
+  playSE('win'); gameOver = true; waitingAction = false; selectedSlot = null;
+
+  const lines = [];
+  let dealerWon = false;
+  let totalAllPts = 0;
+  let firstWinnerIdx = ronWinners[0].target;
+  let firstWinRecord = null;
+
+  ronWinners.forEach((rw, idx) => {
+    const honbaBonus = idx === 0 ? honba * 300 : 0;
+    const kyotakuBonus = idx === 0 ? kyotaku : 0;
+    const pts = rw.winRes.pts + honbaBonus + kyotakuBonus;
+    scores[loser] -= (rw.winRes.pts + honbaBonus);
+    scores[rw.target] += pts;
+    totalAllPts += pts;
+    if (rw.target === dealerIdx) dealerWon = true;
+
+    if (rw.target === 0) {
+      recordBestWinningHand(pts, rw.winRes.han, rw.winRes.isYakuman, rw.winRes.yaku, rw.baseHand, rw.winTileObj, melds[0]);
+      if (rw.winRes.isYakuman) recordYakumanAchieved(rw.winRes.yaku);
+    }
+    if (idx === 0) {
+      firstWinRecord = {
+        pts, han: rw.winRes.han, isYakuman: rw.winRes.isYakuman, yaku: rw.winRes.yaku,
+        base13: rw.baseHand, winTile: rw.winTileObj, melds: melds[rw.target]
+      };
+    }
+
+    const rLabel = rw.winRes.isYakuman ? '役満' : `${rw.winRes.han}翻`;
+    lines.push(`<b>【${getPlayerLabel(rw.target)}】</b> ${rLabel} ${pts}点<br>${rw.winRes.yaku.join(' / ')}`);
+  });
+  kyotaku = 0;
+
+  if (dealerWon) { keepDealerNext = true; honba++; }
+  else { keepDealerNext = false; honba = 0; }
+  checkMatchEndAfterRound();
+
+  const w0 = ronWinners[0];
+  const fullHandDisplay = [...sortTileObjs([...w0.baseHand]), w0.winTileObj];
+  melds[w0.target].forEach(m => m.tiles.forEach(t => fullHandDisplay.push(t)));
+
+  const titleLabel = ronWinners.length >= 3 ? 'トリプルロン（三家和）！' : 'ダブロン（二家和）！';
+  render();
+  showResult(`${titleLabel} (放銃: ${getPlayerLabel(loser)})`, lines.join('<hr style="border-color:rgba(255,255,255,0.2);">'), fullHandDisplay, `合計 ${totalAllPts}点`, '', [], true, '', firstWinnerIdx, firstWinRecord);
+  broadcastNetState();
+}
+
+function checkMatchEndAfterRound() {
+  if (enableTobiEnd && scores.slice(0, playerCount).some(s => s < 0)) { matchFinished = true; return; }
+  const maxBaseRounds = gameMode === 'ikkyoku' ? 1 : (gameMode === 'tonpuu' ? playerCount : playerCount * 2);
+  const shanyuTarget = playerCount === 4 ? 30000 : 40000;
+  const maxScore = Math.max(...scores.slice(0, playerCount));
+  const leaderIdx = scores.slice(0, playerCount).indexOf(maxScore);
+
+  if (roundNum < maxBaseRounds) { matchFinished = false; return; }
+  if (keepDealerNext && leaderIdx === dealerIdx && maxScore >= shanyuTarget) { matchFinished = true; return; }
+  if (!keepDealerNext) {
+    if (!enableShanyu || gameMode === 'ikkyoku' || maxScore >= shanyuTarget) { matchFinished = true; return; }
+    if (roundNum >= maxBaseRounds + playerCount) { matchFinished = true; return; }
+  }
+  matchFinished = false;
+}
+
+function showResult(title, yakuHtml, tiles, scoreHtml, uraHtml = '', nextButtons = [], hasWinTile = false, allHandsHtml = '', winnerIdx = -1, winRecordData = null) {
+  const modal = document.getElementById('modal');
+  document.getElementById('modal-title').textContent = title;
+  document.getElementById('modal-ura').textContent = uraHtml;
+  document.getElementById('modal-body').innerHTML = yakuHtml;
+  document.getElementById('modal-score').textContent = scoreHtml;
+
+  const allHandsBox = document.getElementById('modal-all-hands');
+  if (allHandsHtml) { allHandsBox.innerHTML = allHandsHtml; allHandsBox.style.display = 'block'; }
+  else { allHandsBox.innerHTML = ''; allHandsBox.style.display = 'none'; }
+
+  const tBox = document.getElementById('modal-tiles');
+  tBox.innerHTML = '';
+  tiles.forEach((tObj, i) => {
+    const isLast = hasWinTile && i === tiles.length - 1;
+    const el = createTileEl(tObj, isLast ? 'win-highlight' : '');
+    if (isLast) {
+      const tag = document.createElement('span');
+      tag.className = 'win-tag'; tag.textContent = 'アガリ牌'; el.appendChild(tag);
+    }
+    tBox.appendChild(el);
+  });
+
+  const nextBtn = document.getElementById('modal-next-btn');
+  nextBtn.disabled = false;
+  if (nextButtons.length > 0) nextBtn.style.display = 'none';
+  else {
+    nextBtn.style.display = 'block';
+    nextBtn.textContent = matchFinished ? '最終結果を見る' : (keepDealerNext ? `次の局へ（${getRoundTitle()} ${honba}本場・連荘）` : '次の局へ');
+  }
+
+  lastModalPayload = {
+    title, yakuHtml, tiles, scoreHtml, uraHtml, hasWinTile, allHandsHtml,
+    winnerRelSeat: winnerIdx >= 0 ? (winnerIdx - 0 + playerCount) % playerCount : -1,
+    winRecordData
+  };
+  modal.style.display = 'flex';
+}
+
+function onNextRoundClick() {
+  if (netRole === 'guest') return;
+  playSE('click');
+  if (matchFinished) { showFinalStandings(); return; }
+  if (!keepDealerNext) { roundNum++; dealerIdx = (dealerIdx + 1) % playerCount; }
+  startRound();
+}
+
+function showFinalStandings() {
+  const ranking = Array.from({ length: playerCount }, (_, idx) => ({ idx, name: getDisplayName(idx), score: scores[idx] }))
+    .sort((a, b) => b.score - a.score);
+
+  const myRankIdx = ranking.findIndex(r => r.idx === 0);
+  recordMatchStanding(myRankIdx, scores[0]);
+
+  const lines = ranking.map((r, rank) => `${rank + 1}位：<b>${r.name}</b>　${r.score}点`);
+  const tobiNote = (enableTobiEnd && scores.slice(0, playerCount).some(s => s < 0)) ? '<br><span style="color:#ff8a80;">※トビ（箱下）発生により終局</span>' : '';
+
+  const tBox = document.getElementById('modal-tiles');
+  tBox.innerHTML = '';
+  document.getElementById('modal-ura').textContent = '';
+  document.getElementById('modal-title').textContent = '対局終了 - 最終結果';
+  document.getElementById('modal-body').innerHTML = lines.join('<br>') + tobiNote;
+  document.getElementById('modal-score').textContent = 'お疲れ様でした！';
+  document.getElementById('modal-all-hands').style.display = 'none';
+
+  const nextBtn = document.getElementById('modal-next-btn');
+  nextBtn.textContent = 'スタートメニューへ戻る';
+  nextBtn.onclick = () => {
+    nextBtn.onclick = onNextRoundClick;
+    openStartMenu();
+  };
+}
+
+function getTileFieldCounts(tileId) {
+  let visibleCnt = 0;
+  rivers.slice(0, playerCount).forEach(r => r.forEach(item => { if (item.tileObj.id === tileId) visibleCnt++; }));
+  melds.slice(0, playerCount).forEach(mArr => mArr.forEach(m => { m.tiles.forEach(t => { if (t.id === tileId) visibleCnt++; }); }));
+  kitas.slice(0, playerCount).forEach(kArr => kArr.forEach(t => { if (t.id === tileId) visibleCnt++; }));
+  doraInds.forEach(t => { if (t.id === tileId) visibleCnt++; });
+  let inMyHand = hands[0].filter(t => t.id === tileId).length;
+  if (drawnTile && drawnTile.id === tileId) inMyHand++;
+  const remain = Math.max(0, 4 - visibleCnt - inMyHand);
+  return { visibleCnt, remain };
+}
+
+function renderInspectPill(bar) {
+  if (riichiState[0] && !waitingAction) {
+    const waitList = getCurrentMyWaitList();
+    if (waitList.length > 0) {
+      const pill = document.createElement('div');
+      pill.className = 'inspect-pill riichi-wait-pill';
+      const furitenText = isPlayerFuriten(0) ? ' <span style="color:#ffea00;">【フリテン中】</span>' : '';
+      let html = `<span>🔥 <b>立直待ち牌:</b></span>`;
+      waitList.forEach(w => {
+        const meta = TILE_META[w.id];
+        html += `<span class="tile ${meta.cls}">${meta.sym}</span><b>残${w.remain}枚</b>`;
+      });
+      html += furitenText;
+      pill.innerHTML = html;
+      bar.appendChild(pill);
+      return;
+    }
+  }
+
+  if (selectedSlot === null) return;
+  const tileId = selectedSlot.tileId;
+  const { visibleCnt, remain } = getTileFieldCounts(tileId);
+  const pill = document.createElement('div');
+  pill.className = 'inspect-pill';
+
+  let extraHtml = '';
+  if (turn === 0 && !waitingAction && !riichiState[0]) {
+    const rWaits = getRiichiWaitPreview(selectedSlot);
+    if (rWaits.length > 0) {
+      const icons = rWaits.map(w => `<span class="tile ${TILE_META[w.id].cls}">${TILE_META[w.id].sym}</span>(残${w.remain})`).join('');
+      extraHtml = ` ｜ <span style="color:#80deea;">待ち:${icons}</span>`;
+    }
+  }
+
+  pill.innerHTML = `<span>場見え:<b>${visibleCnt}枚</b> / 山・他家残り:<b>${remain}枚</b>${extraHtml}</span>`;
+  const btn = document.createElement('button');
+  btn.textContent = declaringRiichi ? 'リーチ打牌' : '打牌する';
+  btn.style.padding = '3px 8px'; btn.style.fontSize = '11px';
+  btn.onclick = () => {
+    if (netRole === 'guest') {
+      const s = selectedSlot; selectedSlot = null;
+      sendGuestAction({ act: 'discard', idx: s.index, isDrawn: s.isDrawn, riichi: declaringRiichi });
+      declaringRiichi = false;
+    } else executeDiscard(0, selectedSlot.index, selectedSlot.isDrawn);
+  };
+  pill.appendChild(btn);
+  bar.appendChild(pill);
+}
+
+function render(isGuestView = false) {
+  document.getElementById('round-info').textContent = getRoundTitle();
+  document.getElementById('honba-info').textContent = `${honba}本場`;
+  document.getElementById('kyotaku-info').textContent = `供託:${kyotaku}`;
+  if (!isGuestView) document.getElementById('wall-info').textContent = `残:${Math.max(0, wall.length - getDeadWallSize())}`;
+
+  const doraIds = getDoraTiles(doraInds);
+  const dBox = document.getElementById('dora-indicators');
+  dBox.innerHTML = '';
+  doraInds.forEach(indObj => dBox.appendChild(createTileEl(indObj, '', null, [])));
+
+  const matchId = selectedSlot ? selectedSlot.tileId : null;
+
+  for (let p = 0; p < playerCount; p++) {
+    const windId = getSeatWindId(p);
+    const wBadge = document.getElementById(`wind-badge-${p}`);
+    wBadge.textContent = `${WINDS[windId - 27]}家`;
+    wBadge.classList.toggle('dealer', p === dealerIdx);
+
+    document.getElementById(`name-${p}`).textContent = getDisplayName(p);
+    document.getElementById(`score-${p}`).textContent = scores[p];
+
+    const panel = document.getElementById(`panel-${p}`);
+    panel.classList.toggle('active', turn === p && !gameOver);
+    panel.classList.toggle('riichi-panel', riichiState[p]);
+    document.getElementById(`riichi-badge-${p}`).style.display = riichiState[p] ? 'inline-block' : 'none';
+
+    if (p === 0) {
+      const fBadge = document.getElementById('furiten-badge-0');
+      if (fBadge) fBadge.style.display = isPlayerFuriten(0) ? 'inline-block' : 'none';
+    } else {
+      const thinkEl = document.getElementById(`think-badge-${p}`);
+      if (thinkEl) thinkEl.style.display = cpuThinkingStatus[p] ? 'inline-block' : 'none';
+
+      const discEl = document.getElementById(`disc-badge-${p}`);
+      if (discEl) {
+        if (lastDiscardType[p]) {
+          discEl.style.display = 'inline-block';
+          discEl.textContent = lastDiscardType[p];
+          discEl.className = 'discard-type-badge ' + (lastDiscardType[p] === '手出し' ? 'tedashi' : 'tsumogiri');
+        } else {
+          discEl.style.display = 'none';
+        }
+      }
+
+      const hRow = document.getElementById(`cpu-hand-${p}`);
+      hRow.innerHTML = '';
+      const count = hands[p].length;
+      const hasDrawn = (turn === p && count % 3 === 2);
+      const baseCount = hasDrawn ? count - 1 : count;
+      for (let i = 0; i < baseCount; i++) {
+        const b = document.createElement('div'); b.className = 'back-tile'; hRow.appendChild(b);
+      }
+      if (hasDrawn) {
+        const b = document.createElement('div'); b.className = 'back-tile drawn-back'; hRow.appendChild(b);
+      }
+    }
+
+    const rEl = document.getElementById(`river-${p}`);
+    rEl.innerHTML = '';
+    rivers[p].forEach(item => rEl.appendChild(createTileEl(item.tileObj, item.isRiichi ? 'riichi-tile' : '', matchId, doraIds)));
+
+    const mEl = document.getElementById(`melds-${p}`);
+    mEl.innerHTML = melds[p].map(m => renderMeldGroupHtml(m, p, matchId, doraIds)).join('');
+
+    const kEl = document.getElementById(`kita-${p}`);
+    kEl.innerHTML = '';
+    if (playerCount === 3 && kitas[p].length > 0) {
+      kEl.textContent = `北抜き(${kitas[p].length}):`;
+      kitas[p].forEach(kObj => kEl.appendChild(createTileEl(kObj, '', matchId, doraIds)));
+    }
+  }
+
+  const myHandEl = document.getElementById('my-hand');
+  myHandEl.innerHTML = '';
+  const validRiichiDiscards = declaringRiichi ? getRiichiDiscardOptions() : [];
+  const forbidden = kuikaeForbiddenIds[0];
+
+  hands[0].forEach((tObj, idx) => {
+    let cls = '';
+    if (selectedSlot && !selectedSlot.isDrawn && selectedSlot.index === idx) cls += ' selected';
+    if (riichiState[0]) cls += ' dimmed';
+    else if (forbidden.includes(tObj.id)) cls += ' dimmed';
+    else if (declaringRiichi && !validRiichiDiscards.includes(tObj.id)) cls += ' dimmed';
+    const el = createTileEl(tObj, cls, matchId, doraIds);
+    el.onclick = () => onTileTap(idx, false);
+    myHandEl.appendChild(el);
+  });
+
+  if (drawnTile !== null) {
+    let cls = 'drawn';
+    if (selectedSlot && selectedSlot.isDrawn) cls += ' selected';
+    if (forbidden.includes(drawnTile.id)) cls += ' dimmed';
+    else if (declaringRiichi && !validRiichiDiscards.includes(drawnTile.id)) cls += ' dimmed';
+    const el = createTileEl(drawnTile, cls, matchId, doraIds);
+    el.onclick = () => onTileTap(-1, true);
+    myHandEl.appendChild(el);
+  }
+
+  if (!waitingAction) {
+    const bar = document.getElementById('action-bar');
+    bar.innerHTML = '';
+    renderInspectPill(bar);
+
+    if (turn === 0 && !gameOver) {
+      const full = [...hands[0]];
+      if (drawnTile !== null) full.push(drawnTile);
+
+      if (!isGuestView && drawnTile !== null && firstTurn[0] && !hasAnyOpenCallsAnywhere() && checkKyuushuKyuuhai(full)) {
+        const btnKyuushu = document.createElement('button');
+        btnKyuushu.className = 'secondary'; btnKyuushu.textContent = '九種九牌(流局)';
+        btnKyuushu.onclick = () => handleAbortiveDraw('九種九牌', `${getPlayerLabel(0)} が第1ツモで九種九牌を宣言しました。`);
+        bar.appendChild(btnKyuushu);
+      }
+
+      if (drawnTile !== null) {
+        const winRes = evaluateWin(full, melds[0], kitas[0], true, drawnTile, 0, false);
+        if (winRes) {
+          const btnWin = document.createElement('button');
+          btnWin.className = 'win'; btnWin.textContent = `ツモ和了！ (${winRes.pts + honba * 300}点)`;
+          btnWin.onclick = () => {
+            if (isGuestView) sendGuestAction({ act: 'tsumo' });
+            else handleWin(0, 0, hands[0], winRes, true, drawnTile);
+          };
+          bar.appendChild(btnWin);
+        }
+      }
+
+      if (playerCount === 3 && full.some(t => t.id === 30) && (isGuestView || wall.length > getDeadWallSize() + 1)) {
+        const btnKita = document.createElement('button');
+        btnKita.textContent = '北抜き'; btnKita.onclick = doKita; bar.appendChild(btnKita);
+      }
+
+      if (!isGuestView && wall.length > getDeadWallSize() + 1) {
+        getAnkanCandidates(full).forEach(id => {
+          const btnKan = document.createElement('button');
+          btnKan.className = 'call-btn'; btnKan.textContent = `暗槓(${TILE_META[id].sym})`;
+          btnKan.onclick = () => doAnkan(id); bar.appendChild(btnKan);
+        });
+        getKakanCandidates(0, full).forEach(id => {
+          const btnKakan = document.createElement('button');
+          btnKakan.className = 'call-btn'; btnKakan.textContent = `加槓(${TILE_META[id].sym})`;
+          btnKakan.onclick = () => doKakan(0, id); bar.appendChild(btnKakan);
+        });
+      }
+
+      if (drawnTile !== null && !riichiState[0] && isMenzen(0) && getRiichiDiscardOptions().length > 0) {
+        const btnR = document.createElement('button');
+        btnR.className = 'riichi-btn'; btnR.textContent = declaringRiichi ? 'リーチ取消' : 'リーチ';
+        btnR.onclick = () => {
+          playSE('click'); declaringRiichi = !declaringRiichi;
+          render(isGuestView);
+        };
+        bar.appendChild(btnR);
+      }
+    }
+  }
+}
+
+function renderReactionButtons(tileObj, fromPlayer, winRes, canPon, canKan, chiOptions = [], ronWinners = [], isGuestView = false, isKitaRon = false) {
+  render(isGuestView);
+  const bar = document.getElementById('action-bar');
+  bar.innerHTML = '';
+
+  const doSkip = () => {
+    clearTurnTimer();
+    if (isGuestView) { sendGuestAction({ act: 'react', choice: 'skip' }); return; }
+    waitingAction = false;
+    if (winRes) { sameTurnFuriten[0] = true; if (riichiState[0]) riichiFuriten[0] = true; }
+    const anyPending = pendingNetReactions.some(Boolean);
+    if (anyPending) { render(); broadcastNetState(); return; }
+    const otherRons = (ronWinners || []).filter(r => r.target !== 0);
+    if (otherRons.length === 1) {
+      const rw = otherRons[0];
+      handleWin(rw.target, fromPlayer, rw.baseHand, rw.winRes, false, rw.winTileObj);
+    } else if (otherRons.length >= 2) {
+      handleMultiRon(otherRons, fromPlayer);
+    } else if (isKitaRon) {
+      drawForPlayer(fromPlayer, true);
+    } else {
+      drawForPlayer((fromPlayer + 1) % playerCount, false);
+    }
+  };
+
+  if (winRes) {
+    const btnRon = document.createElement('button');
+    btnRon.className = 'win';
+    btnRon.textContent = `ロン！ (${winRes.pts + honba * 300}点)`;
+    btnRon.onclick = () => {
+      if (isGuestView) { sendGuestAction({ act: 'react', choice: 'ron' }); return; }
+      if (ronWinners && ronWinners.length >= 2) handleMultiRon(ronWinners, fromPlayer);
+      else handleWin(0, fromPlayer, hands[0], winRes, false, tileObj);
+    };
+    bar.appendChild(btnRon);
+  }
+  if (canPon) {
+    const btnPon = document.createElement('button');
+    btnPon.className = 'call-btn'; btnPon.textContent = `ポン(${TILE_META[tileObj.id].sym})`;
+    btnPon.onclick = () => isGuestView ? sendGuestAction({ act: 'react', choice: 'pon' }) : executeCall(0, fromPlayer, tileObj, 'pon');
+    bar.appendChild(btnPon);
+  }
+  if (canKan) {
+    const btnKan = document.createElement('button');
+    btnKan.className = 'call-btn'; btnKan.textContent = `カン(${TILE_META[tileObj.id].sym})`;
+    btnKan.onclick = () => isGuestView ? sendGuestAction({ act: 'react', choice: 'kan' }) : executeCall(0, fromPlayer, tileObj, 'kan');
+    bar.appendChild(btnKan);
+  }
+  chiOptions.forEach(pairIds => {
+    const btnChi = document.createElement('button');
+    btnChi.className = 'chi-btn';
+    const m1 = TILE_META[pairIds[0]], m2 = TILE_META[pairIds[1]];
+    btnChi.innerHTML = `チー <span class="tile ${m1.cls}">${m1.sym}</span><span class="tile ${m2.cls}">${m2.sym}</span>`;
+    btnChi.onclick = () => isGuestView ? sendGuestAction({ act: 'react', choice: 'chi', pairIds }) : executeChi(0, fromPlayer, tileObj, pairIds);
+    bar.appendChild(btnChi);
+  });
+
+  const btnSkip = document.createElement('button');
+  btnSkip.className = 'secondary'; btnSkip.textContent = 'スルー'; btnSkip.onclick = doSkip;
+  bar.appendChild(btnSkip);
+
+  startTurnTimer(() => { if (waitingAction && !gameOver) doSkip(); });
+}
+
+function createTileEl(tileObj, extraCls = '', matchId = null, doraIds = []) {
+  const m = TILE_META[tileObj.id];
+  const d = document.createElement('div');
+  const isMatch = (matchId !== null && tileObj.id === matchId);
+  const isDora = doraIds.includes(tileObj.id);
+  d.className = `tile ${m.cls} ${tileObj.aka ? 'aka-dora' : ''} ${isDora ? 'dora-glow' : ''} ${extraCls} ${isMatch ? 'highlight-match' : ''}`;
+  d.textContent = m.sym;
+  return d;
+}
+
+applyBoardLayoutForPlayerCount();
+</script>
+</body>
+</html>
