@@ -2,7 +2,7 @@
 
 ## 1. 本書の位置づけ
 - **対象**: `index.html`（Ver.18.5）、`firestore.rules`、Cloud Functions
-- **目的**: Ver.18.5 の実コードと確定した新セキュリティ設計の差分・残存確認事項・既存バグを整理すること。
+- **目的**: Ver.18.5 の実コードと確定した新セキュリティ設計の差分・既存バグ・確認結果を整理すること。
 
 ---
 
@@ -61,7 +61,7 @@
 
 ## 4. チャット・通信同期に関する課題（重要度：中）
 
-1. **フレンドチャット親ドキュメント（`chats/{chatRoomId}`）の Lazy Migration、`chatRoomId` 衝突対策、および旧データ構造の整理（コード調査完了・コンソール実データ確認待ち）**
+1. **フレンドチャット親ドキュメント（`chats/{chatRoomId}`）の Lazy Migration、`chatRoomId` 衝突対策、および旧データ構造の整理（Phase 0 完了・方針確定済み）**
    - **現状（Ver.18.5）**: `chats/{chatRoomId}/messages/{msgId}` に直接メッセージを追加しており、親ドキュメント `chats/{chatRoomId}` が存在しない。またアカウントIDに `_` が許可されている（`^[a-zA-Z0-9_-]{3,16}$`）ため、UIDを `_` で連結すると `["a_b", "c"]` と `["a", "b_c"]` がどちらも `"a_b_c"` となり衝突する。
    - **コード調査で確定した現行構造**:
      1. **`messages/{msgId}` の保存フィールド**: `senderUid`（string）、`senderName`（string）、`text`（string）、`createdAt`（Timestamp）、`inviteRoomCode`（string, 任意・4桁部屋番号）。
@@ -71,5 +71,5 @@
    - **対応方針（確定）**:
      - `participants` を辞書順昇順（`[uidA, uidB].sort()`）で統一したうえで、UIDに使用できない区切り文字 `~`（チルダ）で連結して `chatRoomId` を生成する（`"a_b~c"` と `"a~b_c"` に分離）。
      - **Lazy Migration** を採用し、チャット画面を開いた際に親ドキュメント未存在（旧形式）を判定した場合のみ、ソート済み `participants` を持つ親ドキュメントを新規作成（`create`）する。Rules 側では未存在時の `get` 許可、ソート済み `participants`（`p[0] < p[1]`）と `(p[0] + '~' + p[1]) == chatRoomId` の一致検証、双方の `profiles` 実在確認、`update`/`delete` 禁止を強制し、失敗時も旧 `messages` を非破壊で保全する。
-   - **残存確認事項（【Phase 0 実データ確認待ち】）**:
-     - Firebase コンソール上で実際の `users` および `chats` ドキュメントを目視確認し、想定外のフィールド構造や破損データがないことを確認する。
+   - **Phase 0 実データ確認結果（完了）**:
+     - Firebase Console にて対象プロジェクト（`majong-online` / `(default)`）の Firestore を確認した結果、既存 `users` および `chats` ドキュメントは **0件** であり、想定外のフィールド構造や破損データが存在しないことが確定した。後方互換（旧認証情報移行およびチャット Lazy Migration）は安全策として設計通りに維持する。
