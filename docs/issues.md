@@ -18,9 +18,9 @@
    - **現状（Ver.18.5）**: クラウドアカウント未ログインでもローカル生成の仮UIDでネット対戦・フレンドチャットを利用できる。
    - **対応方針（確定）**: 匿名認証は導入せず、オンライン対戦・フレンド・チャット利用時は正式ログイン（ID・合言葉）を必須とし、未ログイン時はCPU戦等のローカル機能のみ利用可能とする。
 
-3. **既存 `seats/{seatIdx}` 構造に対するアクセス制御の欠如（方針確定済み）**
+3. **既存 `seats/{seatIdx}` 構造に対するアクセス制御と `initialSeatUids` 整合性保証（方針確定済み）**
    - **現状（Ver.18.5）**: ホストは各ゲスト専用の個別盤面JSONを `mahjong_rooms/{code}/seats/{seatIdx}` に分けて配信しているが、Security Rules 未整備のため別座席の `seats/{otherSeat}` や `actions`・`join_replies` を他人が読み書きできる状態にある。
-   - **対応方針（確定）**: `seatUids`・`memberUids`・`initialSeatUids` を導入し、`seats/{seatIdx}`・`events`・`join_replies` のアクセスを正当な座席本人・対象ユーザーに限定する。
+   - **対応方針（確定）**: `seatUids`・`memberUids`・`initialSeatUids` を導入し、Security Rules で `lobby -> playing` 遷移時の `initialSeatUids == seatUids` 完全一致、重複・不正UID拒否、対局開始後の `initialSeatUids` 変更禁止を強制する。
 
 4. **ご意見箱（`feedbacks`）の一般ユーザー向け閲覧機能の削除（方針確定済み）**
    - **現状（Ver.18.5）**: `toggleFeedbackAdminView()` / `loadFeedbackListFromCloud()` により、一般ユーザーも全投稿一覧を取得・閲覧できる状態になっている。
@@ -49,7 +49,9 @@
 
 ## 4. チャット・通信同期に関する課題（重要度：中）
 
-1. **フレンドチャット親ドキュメント（`chats/{chatRoomId}`）の Lazy Migration 実装と旧データ構造確認（移行方式確定・実データ確認待ち）**
+1. **フレンドチャット親ドキュメント（`chats/{chatRoomId}`）の Lazy Migration 実装と旧 `messages` 実構造調査（移行方式確定・実データ確認待ち）**
    - **現状（Ver.18.5）**: `chats/{chatRoomId}/messages/{msgId}` に直接メッセージを追加しており、親ドキュメント `chats/{chatRoomId}` が存在しない。またアカウントIDに `_` が許可されているため、`chatRoomId` の `_` 分割によるUID復元は不可。
-   - **対応方針（確定）**: **Lazy Migration** を採用する。チャット画面を開いた際に親ドキュメントの未存在（旧形式）を判定し、未存在の場合のみ `participants: [myUid, targetUid]` を持つ親ドキュメントを新規作成（`create`）する。重複移行防止と、失敗時に既存 `messages` を一切破壊・削除しない非破壊制御を徹底する。
-   - **残存確認事項**: 移行処理の実装前に、旧 `chats/{chatRoomId}/messages` ドキュメントの実際のフィールド構造を確認する。
+   - **対応方針（確定）**: **Lazy Migration** を採用する。Security Rules で `allow get` に `resource == null` を許可して未存在親ドキュメントの確認を可能にし、未存在時のみ `create` で `participants: [myUid, targetUid]`（`chatRoomId` との文字列連結一致・相手実在検証付き）を作成する。失敗時は既存 `messages` を一切破壊・削除せず保持する。
+   - **残存確認事項（実コード・実DB確認待ち）**:
+     1. 旧 `chats/{chatRoomId}/messages` ドキュメント内の実際のフィールド名・型（送信者UID・本文・タイムスタンプ・その他メタ情報）。
+     2. チャット相手がフレンド登録済みユーザーに限定される仕様か（Rules で `friends` 配列照合を入れるべきか）。
