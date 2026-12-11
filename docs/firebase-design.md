@@ -63,7 +63,7 @@
 | `mahjong_rooms/{code}/seats/{seatIdx}/events/{eventId}` | カットイン・ロビー・対局中チャット通知 | ホストまたは該当座席の人間プレイヤー | ホストが作成、対象座席プレイヤーまたはホストが削除可 | `update` 不可 |
 | `mahjong_rooms/{code}/actions/{actionId}` | 入室要求・打牌・鳴き・和了アクション | ホストのみ | ログイン済みユーザー（入室要求）または着席メンバーが作成可、ホストが削除可 | `update` 不可 |
 | `mahjong_rooms/{code}/join_replies/{targetUid}` | 入室可否・割り当て座席の応答 | 対象ユーザー (`targetUid == auth.uid`) またはホスト | ホストが作成・更新、対象ユーザーまたはホストが削除可 | `uid` キーで管理 |
-| `chats/{chatRoomId}` | フレンド1対1チャットメタ情報 | `participants` に含まれる2名のみ（未存在確認用 `get` のみ許可） | **`create` のみ**認証済み本人が `participants`（2名）に含まれ、かつ相手検証・ID整合を満たす場合可 | **`update`・`delete` は全面禁止**（`participants` 不変） |
+| `chats/{chatRoomId}` | フレンド1対1チャットメタ情報 | `participants` に含まれる2名のみ（未存在確認用 `get` のみ許可） | **`create` のみ**認証済み本人がソート済み `participants`（2名）に含まれ、`~` 連結IDが一致する場合可 | **`update`・`delete` は全面禁止**（`participants` 不変） |
 | `chats/{chatRoomId}/messages/{msgId}` | フレンド1対1チャットメッセージ | 親 `chats/{chatRoomId}` の `participants` 2名のみ | `participants` 2名のみ作成可（`senderUid == auth.uid` 必須） | `update`・`delete` 不可 |
 | `feedbacks/{feedbackId}` | ご意見・バグ報告 | **全面禁止** | ログイン済みユーザーのみ作成可 | 閲覧・管理は Firebase コンソール専用 |
 | `auth_verifiers/{userId}` | パスコードハッシュ・試行回数管理 | **全面禁止** | **全面禁止** | Cloud Functions (Admin SDK) 専用 |
@@ -144,38 +144,69 @@ Firestore Security Rules の `mahjong_rooms/{code}` において、以下の検�
 
 ## 6. フレンドチャット（`chats`）仕様と Lazy Migration（確定設計）
 
-### 6.1 採用方針：Lazy Migration（チャット画面オープン時の段階移行）
-旧形式のチャット履歴（親ドキュメント `chats/{chatRoomId}` が未存在で、配下の `chats/{chatRoomId}/messages` にのみデータが存在する状態）については、**Lazy Migration（ユーザーが該当チャットを開いたタイミングで新形式へ移行する方式）**を採用する。
+### 6.1 採用方針：Lazy Migration ＆ `chatRoomId` 衝突対策（`~` 区切り統一）
+- 旧形式のチャット履歴（親ドキュメント `chats/{chatRoomId}` が未存在で、配下の `chats/{chatRoomId}/messages` にのみデータが存在する状態）については、**Lazy Migration（ユーザーが該当チャットを開いたタイミングで新形式へ移行する方式）**を採用する。
+- **`chatRoomId` の生成方法と `participants` のソート順（衝突防止仕様）**:
+  - `userId` にアンダースコア（`_`）が許可されている（`^[a-zA-Z0-9_-]{3,16}$`）ため、`_` で連結すると異なるUIDペアが同じ文字列に衝突する（例：`["a_b", "c"]` と `["a", "b_c"]` がどちらも `"a_b_c"` になる）。
+  - これを防ぐため、**`participants` を辞書順昇順（`[uidA, uidB].sort()`）に統一したうえで、UIDに使用できない区切り文字 `~`（チルダ）で連結**して `chatRoomId` を生成する。
+  - 生成例：
+    - `["a_b", "c"]` → `participants: ["a_b", "c"]` / `chatRoomId: "a_b~c"`
+    - `["a", "b_c"]` → `participants: ["a", "b_c"]` / `chatRoomId: "a~b_c"`
 
 ### 6.2 Security Rules 検証と「正しい相手とのチャット」保証設計
 1. **未存在ドキュメントへの `get` 許可可否（Firestore Security Rules 仕様）**:
    - Firestore Security Rules では、単一ドキュメントに対する `getDoc()` 呼び出し時に対象ドキュメントが存在しない場合、`resource == null` として評価される（`list` クエリでは許可されない）。
-   - したがって、`chats/{chatRoomId}` に以下のルールを設定することで、**未存在ドキュメントへの存在確認 `getDoc` は許可しつつ、既に存在する他人のチャット部屋への `getDoc` は `resource != null` かつ非参加者となるため確実に拒否**できる。
-   ```javascript
-   match /chats/{chatRoomId} {
-     allow get: if request.auth != null && (
-       resource == null ||
-       request.auth.uid in resource.data.participants
-     );
-     allow list: if false;
-     allow create: if isValidChatCreate(chatRoomId);
-     allow update, delete: if false;
-   }
-   
+   - したがって、`chats/{chatRoomId}` に以下のルールを設定することで、**未存在ドキュメントへの存在確認 `getDoc` は許可しつつ、既に存在する他人のチャット部屋への `getDoc` は確実に拒否**できる。
+
+```javascript
+function isValidChatCreate(chatRoomId) {
+  let p = request.resource.data.participants;
+  return request.auth != null
+    && p is list
+    && p.size() == 2
+    && p[0] is string
+    && p[1] is string
+    && p[0].matches('^[a-zA-Z0-9_-]{3,16}$')
+    && p[1].matches('^[a-zA-Z0-9_-]{3,16}$')
+    && p[0] < p[1]
+    && request.auth.uid in p
+    && (p[0] + '~' + p[1]) == chatRoomId
+    && exists(/databases/$(database)/documents/profiles/$(p[0]))
+    && exists(/databases/$(database)/documents/profiles/$(p[1]));
+}
+
+match /chats/{chatRoomId} {
+  allow get: if request.auth != null && (
+    resource == null ||
+    request.auth.uid in resource.data.participants
+  );
+  allow list: if false;
+  allow create: if isValidChatCreate(chatRoomId);
+  allow update, delete: if false;
+}
+```
+
+2. **「正しい相手とのチャット」およびID整合性の保証ポイント**:
+   - **ソート順強制（`p[0] < p[1]`）**：`participants` 配列自体を辞書順昇順に固定することで、クライアントごとの順序揺れや重複ドキュメント作成を防ぐ。
+   - **`~` 連結による逆方向一致検証（`(p[0] + '~' + p[1]) == chatRoomId`）**：UID分割を行わず、`participants` の2要素を `~` で連結した文字列とパスパラメータ `chatRoomId` の完全一致を検証する（`"a_b~c"` と `"a~b_c"` を厳密に区別）。
+   - **相手ユーザーの実在確認**：双方の `profiles/{uid}` が実在することを `exists()` で検証する。
+   - **フレンド関係照合（実装前確認事項）**：`users/{request.auth.uid}.friends` の実データ形式を確認したうえで、可能であれば「相手UIDが自分のフレンドリストに含まれていること」も `isValidChatCreate` に追加する。
+
 ### 6.3 移行判定・重複防止・失敗時の旧データ保全
 1. **旧形式判定と重複移行防止**:
-   - チャット画面を開いた際、まず `getDoc(doc(db, 'chats', chatRoomId))` で親ドキュメントの存在を確認する。
+   - チャット画面を開いた際、ソート済み `participants = [myUid, targetUid].sort()` および `chatRoomId = participants[0] + '~' + participants[1]` を生成し、`getDoc(doc(db, 'chats', chatRoomId))` で親ドキュメントの存在を確認する。
    - 既に `participants` 付きの親ドキュメントが存在する場合は「移行済み（新形式）」と判定し、作成処理をスキップしてメッセージ購読へ進む。
-   - 親ドキュメントが存在しない場合のみ「旧形式（未移行）」と判定し、`setDoc(doc(db, 'chats', chatRoomId), { participants: [myUid, targetUid].sort(), migratedAt: serverTimestamp(), createdAt: serverTimestamp() })`（`merge` なし・新規作成専用）を実行する。
+   - 親ドキュメントが存在しない場合のみ「旧形式（未移行）」と判定し、`setDoc(doc(db, 'chats', chatRoomId), { participants: participants, migratedAt: serverTimestamp(), createdAt: serverTimestamp() })`（`merge` なし・新規作成専用）を実行する。
 2. **同時作成時の競合処理**:
    - 2人が同時にチャットを開いて片方が先に作成完了した場合、もう片方の `setDoc` は `allow update: if false` により `permission-denied` となる。クライアントはこれを捕捉して再度 `getDoc` を実行し、相手が作成した親ドキュメントを取得して正常続行する。
 3. **移行失敗時の旧データ保全（非破壊保証）**:
    - 移行処理は親ドキュメント `chats/{chatRoomId}` の新規作成（`create`）のみを行い、配下の既存 `chats/{chatRoomId}/messages` に対する削除・上書き・移動は一切行わない。
    - ネットワーク障害等で親ドキュメント作成に失敗しても**旧履歴は一切失われず保持**され、画面には再試行案内を表示する。
 
-### 6.4 `messages` サブコレクションのデータ構造と確認前提（【確認待ち】）
+### 6.4 `messages` サブコレクションおよび旧 `chatRoomId` の確認前提（【確認待ち】）
 - **実コード・実データ確認待ち項目**:
   1. Ver.18.5 の `chats/{chatRoomId}/messages/{msgId}` に保存されている実際のフィールド名（送信者UID・送信者表示名・本文・タイムスタンプのキー名と型）。
-  2. 過去に未ログイン仮UID（`MJ...`）で送信された旧メッセージが混在している場合の表示・移行扱い。
+  2. Ver.18.5 における旧 `chatRoomId` の実際の生成式（旧実装で `_` 連結の `chatRoomId` 配下に保存された過去履歴が存在する場合、新しい `~` 連結ルームへどう引き継ぐか／参照するかの方針）。
+  3. 過去に未ログイン仮UID（`MJ...`）で送信された旧メッセージが混在している場合の表示・移行扱い。
 - **反映方針**:
-  - 上記を確認したうえで、新 Rules 適用後も**既存の旧 `messages` がそのまま閲覧（`read`）可能であること**、および新規メッセージ作成（`create`）時の必須フィールド・`senderUid == request.auth.uid` 検証と矛盾しないことを保証する。
+  - 上記を Phase 0 で確認したうえで、新 Rules 適用後の過去メッセージ互換性と新規メッセージ作成（`create`）時の必須フィールド・`senderUid == request.auth.uid` 検証仕様を確定する。
