@@ -1,124 +1,108 @@
-# Firebase連携構造・セキュリティ仕様書（Ver.18.5 移行版）
+# Firebase連携構造・セキュリティ仕様書（Ver.18.5 適合版）
 
 ## 1. 概要・基本方針
 - **対象プロジェクト**: 三人麻雀 ＆ 四人麻雀 Webアプリケーション（`index.html` Ver.18.5 ベース）
 - **使用サービス**: Firebase Authentication / Cloud Firestore / Cloud Functions (v2)
-- **運用プラン前提**: Cloud Functions v2（認証・Custom Token発行・オンライン戦績集計）を利用するため、Firebase プロジェクトは **Blaze プラン** を前提とする（予算アラート設定を推奨）。
 - **基本原則**:
-  - 公開（Public）リポジトリのため、APIキー以外の秘密情報・パスワード・サービスアカウント鍵は一切コミットしない。
-  - 既存の `mahjong_rooms/{roomCode}/seats/{seatIdx}` 中継構造を維持し、大規模な全面書き換えを避けつつ Firestore Security Rules と Cloud Functions の二重検証で不正操作・覗き見を防ぐ。
-  - すべてのクライアント操作は Firebase Authentication（`request.auth.uid`）を基準に権限を制御する。
+  - 公開（Public）リポジトリのため、APIキー以外の秘密情報・サービスアカウント鍵は一切コミットしない。
+  - Ver.18.5 の既存Firestore中継構造（`mahjong_rooms/{code}/seats/{seatIdx}` 等）を維持しつつ、Firestore Security Rules と Cloud Functions の二重検証で不正操作・覗き見を防止する。
+  - **インフラ要件**: Cloud Functions v2 の運用には Firebase **Blaze（従量課金）プラン** が必要（予算アラート設定を推奨）。
 
 ---
 
-## 2. Firestore コレクション構成と権限一覧
+## 2. 認証方式（ID・合言葉 UI 維持 ＋ Custom Token 方式）
+
+### 2.1 認証フロー
+既存の「アカウントID ＋ 合言葉（パスワード）」入力画面を維持したまま、Firestore への平文 `passCode` 保存を廃止する。
+1. クライアントがID・合言葉を Cloud Functions（認証エンドポイント）へ送信する。
+2. サーバー側でID形式（`^[a-zA-Z0-9_-]{3,16}$`）および `auth_verifiers/{userId}` のソルト付きハッシュ値を検証する。
+3. 検証成功時、サーバー側で `admin.auth().createCustomToken(userId)` を実行し、Custom Token を返却する。
+4. クライアントは `firebase.auth().signInWithCustomToken(token)` を実行し、`request.auth.uid` を確立する。
+5. 以降のすべての Firestore アクセスは `request.auth.uid` を基準に Security Rules で制御する。
+
+### 2.2 認証セキュリティ要件・既存アカウント移行
+- **ハッシュ化保存**: パスコードはサーバー側でソルト付きハッシュ化し、クライアントからアクセス不可の `auth_verifiers/{userId}` に保存する。
+- **ブルートフォース対策**: `auth_verifiers/{userId}` に連続失敗回数・ロックアウト期限を記録し、試行回数制限（レート制限）を設ける。
+- **アカウント列挙防止**: 存在しないIDとパスコード不一致のエラー応答・処理時間を均一化し、第三者によるID存在推測を防ぐ（新規登録とログインの導線分離については確認事項参照）。
+- **Custom Token 発行の不正利用防止**: App Check 連携およびリクエスト頻度制限を適用する。
+- **既存アカウント移行手順**:
+  1. 初回ログイン時に `auth_verifiers/{userId}` が未作成の場合、サーバー側で旧 `users/{userId}.passCode` と照合する。
+  2. 一致した場合、`auth_verifiers/{userId}` へハッシュを保存し、旧 `users/{userId}.stats` を `users/{userId}.legacyStats` へ退避したうえで、平文 `passCode` と旧 `stats` フィールドを削除する。
+
+---
+
+## 3. Firestore コレクション構成と権限一覧
 
 | パス | 用途 | クライアント閲覧 (`read`) | クライアント書込 (`write`) | 備考 |
 |---|---|---|---|---|
-| `users/{uid}` | 本人専用データ（設定・フレンド・`legacyStats`・`localStats`） | 本人のみ (`get`のみ、`list`禁止) | 本人のみ（作成・更新可、削除不可） | 平文 `passCode` やオンライン用 `stats` の保存禁止。`legacyStats` は退避後変更禁止 |
-| `profiles/{uid}` | 公開プロフィール・オンライン対局戦績 | 認証済みユーザー（`get`のみ、`list`禁止） | 本人のみ `displayName` 等を更新可 | `stats` の更新は Cloud Functions (Admin SDK) 専用 |
-| `mahjong_rooms/{roomCode}` | オンライン対局ルーム公開メタ情報・進行状態 | 認証済みユーザー（`lobby` または参加者 `memberUids`） | ホストのみ（`lobby` / `playing` / `finished` / `closed` 管理） | 手牌・山牌・裏ドラ等の非公開情報は一切保存禁止 |
-| `mahjong_rooms/{roomCode}/seats/{seatIdx}` | 各座席プレイヤー専用の個別盤面・手牌状態（`stateJson`） | **該当座席の着席プレイヤー本人のみ** (`seatUids[seatIdx] == request.auth.uid`) | **ホストのみ** (`hostUid == request.auth.uid`) | 他座席プレイヤーおよびホスト以外の閲覧禁止 |
-| `mahjong_rooms/{roomCode}/seats/{seatIdx}/events/{eventId}` | ホストから該当座席への単発通知（カットイン・チャット・ロビー更新） | **該当座席の着席プレイヤー本人のみ** | 作成：ホストのみ / 削除：該当座席プレイヤー本人（受信後クリーンアップ） | 更新不可 |
-| `mahjong_rooms/{roomCode}/join_requests/{uid}` | ゲストからの入室申請（`lobby` 中のみ） | 本人およびホスト | 作成・削除：本人のみ（`uid == request.auth.uid`） | 既存 `actions` 経由の `joinRequest` から分離、または `lobby` 限定で受付 |
-| `mahjong_rooms/{roomCode}/join_replies/{uid}` | ホストからの入室可否応答（`welcome` / `full`） | **対象プレイヤー本人のみ** (`uid == request.auth.uid`) | 作成：ホストのみ / 削除：対象プレイヤー本人 | 更新不可 |
-| `mahjong_rooms/{roomCode}/actions/{actionId}` | 対局中の打牌・鳴き・和了・離席アクション | **ホストのみ** | 作成：着席中の人間メンバーのみ (`request.auth.uid in memberUids`) / 削除：ホストのみ | 更新不可 |
-| `chats/{chatRoomId}` | フレンド1対1チャット親ドキュメント（参加者管理） | `participants` に含まれる2名のみ | 作成：認証済みユーザーが自身を含む2名で作成可 / 更新：`participants` 不変の場合のみ | `chatRoomId` の `_` 分割によるUID復元は禁止 |
-| `chats/{chatRoomId}/messages/{msgId}` | フレンド1対1チャットメッセージ | 親 `chats/{chatRoomId}` の `participants` に含まれる2名のみ | 作成：`participants` に含まれる2名のみ（`senderUid == request.auth.uid`） | 更新・削除不可 |
-| `feedbacks/{feedbackId}` | バグ報告・ご意見投稿 | **全面禁止**（開発者が Firebase Console で閲覧） | 作成：認証済みユーザーのみ可 | 一般ユーザー向けの閲覧・一覧取得は禁止 |
-| `auth_verifiers/{uid}` | パスコードハッシュ・認証試行回数・ロック情報 | **全面禁止** | **全面禁止** | Cloud Functions (Admin SDK) 専用 |
-| `match_results/{roomCode}_{matchSeq}` | オンライン戦績の二重集計防止ロック | **全面禁止** | **全面禁止** | Cloud Functions (Admin SDK) 専用 |
+| `users/{uid}` | 本人専用データ（設定・フレンド・旧戦績・CPU戦績） | 本人のみ (`get`のみ、`list`禁止) | 本人のみ（`legacyStats` は初回移行後変更不可、削除不可） | 平文 `passCode` およびオンライン用 `stats` の保存禁止 |
+| `profiles/{uid}` | 公開プロフィール・オンライン対局戦績 | ログイン済みユーザー（`get`のみ、`list`禁止） | 本人のみ `displayName` 等を更新可 | `stats` の更新は Cloud Functions (Admin SDK) 専用 |
+| `mahjong_rooms/{code}` | オンライン対局ルーム公開状態・座席管理 | ログイン済みユーザー（`get`のみ、`list`禁止） | ホストのみ作成・更新可 | 4桁部屋コード。非公開手牌・山牌・`stateJson` の保存禁止 |
+| `mahjong_rooms/{code}/seats/{seatIdx}` | 各ゲスト専用の個別盤面状態（`stateJson`） | ホストまたは該当座席の人間プレイヤー (`seatUids[seatIdx] == auth.uid`) | ホストのみ (`create`/`update`/`delete`) | 他席のプレイヤーは閲覧不可 |
+| `mahjong_rooms/{code}/seats/{seatIdx}/events/{eventId}` | カットイン・ロビー・対局中チャット通知 | ホストまたは該当座席の人間プレイヤー | ホストが作成、対象座席プレイヤーまたはホストが削除可 | `update` 不可 |
+| `mahjong_rooms/{code}/actions/{actionId}` | 入室要求・打牌・鳴き・和了アクション | ホストのみ | ログイン済みユーザー（入室要求）または着席メンバーが作成可、ホストが削除可 | `update` 不可 |
+| `mahjong_rooms/{code}/join_replies/{targetUid}` | 入室可否・割り当て座席の応答 | 対象ユーザー (`targetUid == auth.uid`) またはホスト | ホストが作成・更新、対象ユーザーまたはホストが削除可 | 従来のランダム `clientId` から `uid` キーへ移行 |
+| `chats/{chatRoomId}` | フレンド1対1チャットメタ情報 | `participants` に含まれる2名のみ（未存在時の存在確認 `get` のみ許可） | 新規作成時は認証済み本人が `participants`（2名）に含まれる場合のみ可 | `participants` の後からの変更・削除は禁止 |
+| `chats/{chatRoomId}/messages/{msgId}` | フレンド1対1チャットメッセージ | 親 `chats/{chatRoomId}` の `participants` 2名のみ | `participants` 2名のみ作成可（`senderUid == auth.uid` 必須） | `update`・`delete` 不可 |
+| `feedbacks/{feedbackId}` | ご意見・バグ報告 | **全面禁止** | ログイン済みユーザーのみ作成可 | 閲覧・管理は Firebase コンソール専用 |
+| `auth_verifiers/{userId}` | パスコードハッシュ・試行回数管理 | **全面禁止** | **全面禁止** | Cloud Functions (Admin SDK) 専用 |
+| `match_results/{code}` | オンライン戦績の二重集計防止ロック | **全面禁止** | **全面禁止** | Cloud Functions (Admin SDK) 専用 |
 
 ---
 
-## 3. 認証方式・Custom Token 発行・アカウント移行仕様
+## 4. オンライン対局（`mahjong_rooms`）の座席管理と公開範囲
 
-### 3.1 認証フロー（UI維持・サーバー検証方式）
-従来の「アカウントID ＋ パスコード（合言葉）」の入力画面を維持しつつ、平文保存を廃止して Firebase Authentication と統合する。
-1. クライアントがIDとパスコードを入力し、Cloud Functions v2（`authenticateWithPasscode`）を呼び出す。
-2. サーバー側で `auth_verifiers/{uid}` のソルト付きハッシュ（scrypt / bcrypt 等）と照合する。
-3. 検証成功時、サーバー側で `admin.auth().createCustomToken(uid)` を発行してクライアントへ返す。
-4. クライアントは `firebase.auth().signInWithCustomToken(token)` を実行し、以降の Firestore アクセスを `request.auth.uid` で認証する。
+### 4.1 `seatUids` と `memberUids` の整合性ルール
+- ルームドキュメント直下に `hostUid`（文字列）、`seatUids`（長さ4の配列）、`memberUids`（着席中の人間UID配列）、`initialHumanUids`（対局開始時の人間UID配列）を保持する。
+- **座席対応**:
+  - `seatUids[0]` は常に `hostUid` と一致させる。
+  - 人間プレイヤーが着席している席にはその `uid` を設定し、空き席・CPU席（`CPU_1`〜`CPU_3`）には `null` を設定する。
+  - 同一UIDの重複着席（`seatUids` 内での重複）を禁止する。
+  - `memberUids` は `seatUids` に含まれる非 `null` のUID集合と常に一致させる。
+- **原子的更新**: 入室承認・離席・CPU代打切り替え時は、ホストが単一の `update`（またはトランザクション）で `seatUids`・`memberUids`・`seatIsHuman`・`seatNames` を同時に整合させて更新する。
 
-### 3.2 セキュリティ対策
-- **ハッシュ化保存**: パスコードは平文で保存せず、必ずソルト付きハッシュとしてサーバー専用コレクション `auth_verifiers/{uid}` に保存する。
-- **レート制限・総当たり防止**: `auth_verifiers/{uid}`（およびIP単位）に失敗回数とロック期限を記録し、連続失敗時は一時ロックおよび指数バックオフを適用する。
-- **アカウント存在推測の防止**: 「IDが存在しない場合」と「パスコードが一致しない場合」で同一の汎用エラーメッセージ・応答形式を返し、第三者によるID列挙を防ぐ。
-- **トークン発行の不正利用防止**: Firebase App Check の導入および Cloud Functions 側の入力形式バリデーション（ID文字種・長さ・パスコード長）を必須とする。
+### 4.2 ルーム直下に公開してよいデータ・禁止データ
+- **公開許可フィールド**: `roomCode`, `status`, `hostUid`, `playerCount`, `gameMode`, `seatUids`, `memberUids`, `initialHumanUids`, `seatNames`, `seatIsHuman`, `seatProfilesJson`（公開戦績・名前のみ）, `hostHeartbeat`, `scores`, `kyotaku`, `roundResult`（終局時）, `createdAt`, `updatedAt`, `finishedAt`, `closedAt`
+- **保存禁止フィールド**: 他プレイヤーの手牌（`hands`, `myHand`, `playerHands`）、山牌（`wall`, `deck`）、裏ドラ表示牌（`uraInds`）、および個別盤面JSON（`stateJson`）。これらは必ず対象プレイヤー限定の `seats/{seatIdx}` にのみ書き込む。
 
-### 3.3 既存アカウントからの移行手順
-1. 既存の `users/{uid}` に平文 `passCode` が残っているアカウントについて、初回ログイン時に Cloud Functions が平文一致を検証する。
-2. 一致した場合、サーバー側トランザクションで以下を同時に実行する：
-   - `auth_verifiers/{uid}` にハッシュ化パスコードを新規作成。
-   - `users/{uid}.passCode` を削除（`FieldValue.delete()`）。
-   - `users/{uid}.stats` が存在する場合、`users/{uid}.legacyStats` へ退避コピーして旧 `stats` を削除。
-3. 移行完了後、新規の Custom Token を発行してログインを完了させる。
+### 4.3 ステータス遷移 (`status`)
+- `lobby` → `playing`（ホストのみ。`initialHumanUids` に開始時の人間UID一覧を記録）
+- `playing` → `finished`（ホストのみ。終局確定時に `scores`・`kyotaku`・`roundResult` を同時に記録）
+- `lobby` / `playing` / `finished` → `closed`（ホストのみ）
+- **禁止**: `finished` から `playing` や `lobby` への巻き戻しは禁止。再戦時は新しい部屋を作成する。
 
 ---
 
-## 4. 戦績データの分離設計（3層構造）
+## 5. 戦績データの3層分離設計
 
-過去の戦績にはCPU戦とオンライン戦が混在しているため、既存データをそのままCPU戦戦績へ混ぜず、以下の3領域に分離する。
-
-1. **旧戦績アーカイブ (`users/{uid}.legacyStats`)**
-   - 移行前の `users/{uid}.stats` をそのまま保管する領域。
-   - 移行完了後はクライアントからの新規加算・上書きを禁止し、閲覧専用データとして保持する。
-2. **CPU戦専用戦績 (`users/{uid}.localStats`)**
-   - 移行後の1人プレイ（CPU対戦）の戦績を保存。本人がクライアントから保存・リセット可能。
-   - 保持項目: `matches`, `ranks`（4要素配列）, `highScore`, `yakumanLog`, `bestHand`, `updatedAt`
-3. **オンライン対局専用戦績 (`profiles/{uid}.stats`)**
-   - 移行後のオンライン対局（人間2名以上）の戦績を保存。クライアントからの直接書き込み・リセットは完全禁止（Cloud Functions 専用）。
-   - 保持項目: `gamesPlayed`（対局数）, `firstPlaceCount`（1位回数）, `rankCounts`（1〜4位回数配列）, `totalScore`（累計持ち点差分または累計点）, `highScore`（最高持ち点）
-   - **ゲスト記録漏れの解消**: 終局時にホストだけでなく着席していた全人間プレイヤーの順位・持ち点を集計対象とする。
+| 保存先 | 対象データ | 更新主体 | 保持項目 |
+|---|---|---|---|
+| `users/{uid}.legacyStats` | 移行前の旧 `users/{uid}.stats`（CPU・オンライン混在） | 初回移行処理のみ（以降は読み取り専用アーカイブ） | `matches`, `ranks`, `highScore`, `yakumanLog`, `bestHand` |
+| `users/{uid}.localStats` | 今後のソロプレイ（CPU戦）戦績 | 本人クライアント | `matches`, `ranks`, `highScore`, `yakumanCount`, `yakumanLog`, `bestHand`, `updatedAt` |
+| `profiles/{uid}.stats` | 今後のオンライン対局戦績（ホスト・ゲスト共通） | **Cloud Functions 専用**（クライアント更新禁止） | `gamesPlayed`, `firstPlaceCount`, `totalScore`, `ranks`, `highScore`, `updatedAt` |
 
 ---
 
-## 5. オンライン対局の構造と整合性ルール
+## 6. Cloud Functions (`recordOnlineMatchStats`) 集計仕様
 
-### 5.1 座席管理（`seatUids` と `memberUids`）
-`mahjong_rooms/{roomCode}` に以下の座席管理フィールドを導入する（3人麻雀はインデックス `0..2`、4人麻雀は `0..3`）。
-- `hostUid`: ルーム作成者の `request.auth.uid`。
-- `seatUids`: 座席ごとの人間プレイヤーUID配列（例：`[hostUid, guestUid1, null, null]`）。CPU席は必ず `null` とする。
-- `memberUids`: 現在着席中の人間プレイヤーUID配列（`seatUids` から `null` を除いた集合と完全一致させる）。
-- **整合性制約**:
-  - `seatUids[0]` は常に `hostUid` と一致すること。
-  - `seatUids` 内に同一UIDが重複して着席することを禁止する。
-  - `memberUids` と `seatUids` の非null要素集合は常に一致させる。
-  - 座席の着席・離席・CPU代打切替時は、`seatUids`・`memberUids`・`seatNames`・`seatIsHuman` を1回の原子的更新（トランザクションまたは単一 `update`）で同時に更新する。
-
-### 5.2 ルーム直下（`mahjong_rooms/{roomCode}`）に公開してよい情報
-- **公開許可フィールド**: `roomCode`, `status` (`lobby` / `playing` / `finished` / `closed`), `hostUid`, `playerCount`, `gameMode`, `seatUids`, `memberUids`, `seatNames`, `seatIsHuman`, `seatProfilesJson`（公開プロフィール情報のみ）, `hostHeartbeat`, `createdAt`, `updatedAt`, `closedAt`, `matchResult`（終局確定時の最終スコア・供託）
-- **公開禁止フィールド**: 各プレイヤーの手牌、ツモ牌、山牌（`wall`）、裏ドラ表示牌（`uraInds`）、各席固有の待ち・フリテン・鳴き候補情報（これらは必ず `seats/{seatIdx}` 内の個別 `stateJson` にのみ格納する）。
-
-### 5.3 ステータス遷移と点数保存則の検証
-- **ステータス遷移**:
-  - `lobby` から `playing` への遷移はホストのみ許可。
-  - `playing` から `finished` への遷移はホストのみ許可（終局確定処理 `showFinalStandings` 時に実行）。
-  - `finished` から `playing` や `lobby` への巻き戻しは禁止（再戦時は新しい `roomCode` で新規ルームを作成する）。
-- **点数保存則とトビ終了の許容**:
-  - トビ（箱下）終了により個人の持ち点（`scores[i]`）が **マイナス値になることは許容** する（整数値・許容範囲 `-500000` 以上 `500000` 以下）。
-  - Ver.18.5 の実装通り、`kyotaku` はリーチ棒1本あたり `1000` として加算された金額（0以上の1000の倍数）で管理されるため、終局時の点数保存則は以下の式で検証する：
-    * **4人麻雀**: `scores[0] + scores[1] + scores[2] + scores[3] + kyotaku == 100000`
-    * **3人麻雀**: `scores[0] + scores[1] + scores[2] + kyotaku == 105000`
-
-### 5.4 CPUを含む対局の集計基準（Cloud Functions `recordOnlineMatchStats`）
-- **人間1名 ＋ CPUのみ** で開始・終了したルームは、オンライン対局戦績（`profiles/{uid}.stats`）の **集計対象外** とする。
-- **人間2名以上** が参加した対局のみをオンライン戦績の集計対象とする。
-- **途中切断時の扱い**: 対局開始時の人間参加記録（`initialHumanSeatUids`）と終局時の `seatUids` を比較し、途中切断してCPU代打になった座席は集計から除外（またはペナルティ扱い）とする（詳細は確認事項に基づき確定）。
-- ※なお、現行アーキテクチャはホスト端末が進行計算を行うため、悪意あるホストによるスコア改ざんリスク完全排除（サーバー権威化・全員合意ハッシュ検証）は将来課題として位置づける。
+- **トリガー**: `mahjong_rooms/{code}` の `onDocumentUpdated`（リージョン: `asia-northeast1`）
+- **実行条件**: `before.status === 'playing'` かつ `after.status === 'finished'`
+- **検証・集計ロジック**:
+  1. **対局対象判定**: `initialHumanUids`（対局開始時の人間プレイヤー）の人数を確認する。
+     - **人間1名＋CPUのみ**の場合：オンライン戦績の集計対象外とし、`match_results/{code}` にスキップ記録を残して終了する。
+     - **人間2名以上**の場合：オンライン戦績の集計対象とする。
+  2. **点数保存則の検証**（Ver.18.5 の点数単位管理に準拠）:
+     - `scores` の各要素は有限整数（トビ終了によるマイナス点を許容：`[-500000, 500000]`）、`kyotaku` は `0` 以上の `1000` の倍数。
+     - **四人麻雀**: `sum(scores) + kyotaku === 100000`
+     - **三人麻雀**: `sum(scores) + kyotaku === 105000`
+  3. **二重集計防止**: `match_results/{code}` をトランザクション内で確認・作成し、イベント再配信による重複加算を防ぐ。
+  4. **順位・スコア加算**: ホストだけでなくゲストを含めた対象人間プレイヤー全員の順位（1位〜4位）・対局数・累計スコア・最高持ち点を `profiles/{uid}.stats` にトランザクション加算する。
+- **既知の設計課題（将来対応）**:
+  - 現行のホスト権威進行モデルでは、悪意あるホストが点棒保存則を満たす虚偽スコアを送信するリスクを完全には排除できないため、将来課題（Phase 5）として「参加者全員の終局結果ハッシュ合意」または「サーバー進行化」を残す。
 
 ---
 
-## 6. フレンドチャット・フィードバック仕様
-
-### 6.1 フレンドチャット（`chats/{chatRoomId}`）
-- ユーザーのアカウントIDにはアンダースコア（`_`）が含まれる可能性があるため、**`chatRoomId` を `_` で分割してUIDを復元する処理は禁止**する。
-- チャット画面を開いた際、親ドキュメント `chats/{chatRoomId}` が存在しない場合は、`participants: [myUid, targetUid]`（重複なし2要素配列）を設定して作成する（同時作成競合に備え `set(..., { merge: true })` またはトランザクションを使用）。
-- Security Rules では以下を検証する：
-  - 作成時：`request.auth.uid in request.resource.data.participants` かつ `request.resource.data.participants.size() == 2` であり、ドキュメントIDが2名のUIDを `_` で連結した正規表現（昇順連結）に一致すること。
-  - 更新時：`request.resource.data.participants == resource.data.participants`（参加者の後からの変更禁止）。
-  - メッセージ読み書き：`get(/databases/$(database)/documents/chats/$(chatRoomId)).data.participants` に `request.auth.uid` が含まれる場合のみ許可。
-
-### 6.2 フィードバック機能（`feedbacks`）
-- 認証済みユーザーによる新規投稿（`create`）のみ許可し、文字数上限（400文字以内）および必須フィールド型を検証する。
-- 一般ユーザー向けの「報告一覧を見る」UIおよび `feedbacks` の `read`（`get` / `list`）・`update`・`delete` はすべて禁止する（既存データは削除せず保持し、開発者が Firebase Console から閲覧する）。
+## 7. フレンドチャット（`chats`）仕様
+- `chatRoomId` は2名のUIDを辞書順ソートして `_` で連結する（例：`[uidA, uidB].sort().join('_')`）。
+- **重要制約**: UID自体に `_` が含まれる可能性があるため、`chatRoomId` を `_` で分割してUIDを復元する実装は禁止する。参加者判定は常に親ドキュメント `chats/{chatRoomId}` の `participants` 配列（長さ2の文字列配列）で行う。
+- チャット画面を開いた際、親ドキュメントが存在しなければ `participants: [myUid, targetUid]` を含む親ドキュメントを作成する（同時作成競合に備え `set(..., { merge: true })` 等を使用し、`participants` の不変性を Rules で保証する）。
