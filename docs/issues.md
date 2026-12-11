@@ -18,9 +18,9 @@
    - **現状（Ver.18.5）**: クラウドアカウント未ログインでもローカル生成の仮UIDでネット対戦・フレンドチャットを利用できる。
    - **対応方針（確定）**: 匿名認証は導入せず、オンライン対戦・フレンド・チャット利用時は正式ログイン（ID・合言葉）を必須とし、未ログイン時はCPU戦等のローカル機能のみ利用可能とする。
 
-3. **既存 `seats/{seatIdx}` 構造に対するアクセス制御と `initialSeatUids` 整合性保証（方針確定済み）**
+3. **既存 `seats/{seatIdx}` 構造に対するアクセス制御の欠如（方針確定済み）**
    - **現状（Ver.18.5）**: ホストは各ゲスト専用の個別盤面JSONを `mahjong_rooms/{code}/seats/{seatIdx}` に分けて配信しているが、Security Rules 未整備のため別座席の `seats/{otherSeat}` や `actions`・`join_replies` を他人が読み書きできる状態にある。
-   - **対応方針（確定）**: `seatUids`・`memberUids`・`initialSeatUids` を導入し、Security Rules で `lobby -> playing` 遷移時の `initialSeatUids == seatUids` 完全一致、重複・不正UID拒否、対局開始後の `initialSeatUids` 変更禁止を強制する。
+   - **対応方針（確定）**: `seatUids`・`memberUids`・`initialSeatUids` を導入し、`seats/{seatIdx}`・`events`・`join_replies` のアクセスを正当な座席本人・対象ユーザーに限定する。
 
 4. **ご意見箱（`feedbacks`）の一般ユーザー向け閲覧機能の削除（方針確定済み）**
    - **現状（Ver.18.5）**: `toggleFeedbackAdminView()` / `loadFeedbackListFromCloud()` により、一般ユーザーも全投稿一覧を取得・閲覧できる状態になっている。
@@ -36,7 +36,7 @@
 
 2. **ゲスト参加時のオンライン戦績記録漏れバグ ＆ `initialSeatUids` による途中切断プレイヤーの成績記録（方針確定済み）**
    - **現状（Ver.18.5）**: `showFinalStandings()` でホスト（`idx === 0`）のみ `recordMatchStanding()` を実行しており、ゲストの対局数・順位・最高持ち点が記録されていない。また、ゲスト切断後にCPU代打へ切り替わると元のプレイヤーUIDが失われる。
-   - **対応方針（確定）**: 対局開始時（`playing` 遷移時）に `initialSeatUids`（長さ4配列、例：`["UID_A", "UID_B", "UID_C", null]`）を保存して対局中不変とし、終局時（`status: 'finished'`）に Cloud Functions 側で `initialSeatUids` を参照して元の人間プレイヤー全員（2名以上の対局）の最終席の点数・順位を記録する。
+   - **対応方針（確定）**: 対局開始時（`playing` 遷移時）に `initialSeatUids` をその時点の `seatUids` と完全一致させて保存し、Security Rules で重複排除・実在UID検証・対局開始後の変更不可を強制する。終局時（`status: 'finished'`）に Cloud Functions 側で `initialSeatUids` を参照し、元の人間プレイヤー全員（2名以上の対局）の最終席の点数・順位を記録する。
 
 3. **初期持ち点オプションの有無確認と点数保存則の動的計算（【未確定・確認待ち】）**
    - **現状（Ver.18.5）**: ルーム状態は `lobby -> playing -> closed` のみで `finished` 更新処理がない。`kyotaku` は供託点数そのもの（1000点単位の整数）で保存されている。
@@ -49,9 +49,13 @@
 
 ## 4. チャット・通信同期に関する課題（重要度：中）
 
-1. **フレンドチャット親ドキュメント（`chats/{chatRoomId}`）の Lazy Migration 実装と旧 `messages` 実構造調査（移行方式確定・実データ確認待ち）**
-   - **現状（Ver.18.5）**: `chats/{chatRoomId}/messages/{msgId}` に直接メッセージを追加しており、親ドキュメント `chats/{chatRoomId}` が存在しない。またアカウントIDに `_` が許可されているため、`chatRoomId` の `_` 分割によるUID復元は不可。
-   - **対応方針（確定）**: **Lazy Migration** を採用する。Security Rules で `allow get` に `resource == null` を許可して未存在親ドキュメントの確認を可能にし、未存在時のみ `create` で `participants: [myUid, targetUid]`（`chatRoomId` との文字列連結一致・相手実在検証付き）を作成する。失敗時は既存 `messages` を一切破壊・削除せず保持する。
-   - **残存確認事項（実コード・実DB確認待ち）**:
-     1. 旧 `chats/{chatRoomId}/messages` ドキュメント内の実際のフィールド名・型（送信者UID・本文・タイムスタンプ・その他メタ情報）。
-     2. チャット相手がフレンド登録済みユーザーに限定される仕様か（Rules で `friends` 配列照合を入れるべきか）。
+1. **フレンドチャット親ドキュメント（`chats/{chatRoomId}`）の Lazy Migration、`chatRoomId` 衝突対策、および旧データ構造確認（移行・ID生成方式確定・実コード確認待ち）**
+   - **現状（Ver.18.5）**: `chats/{chatRoomId}/messages/{msgId}` に直接メッセージを追加しており、親ドキュメント `chats/{chatRoomId}` が存在しない。またアカウントIDに `_` が許可されている（`^[a-zA-Z0-9_-]{3,16}$`）ため、UIDを `_` で連結すると `["a_b", "c"]` と `["a", "b_c"]` がどちらも `"a_b_c"` となり衝突する。
+   - **対応方針（確定）**:
+     - `participants` を辞書順昇順（`[uidA, uidB].sort()`）で統一したうえで、UIDに使用できない区切り文字 `~`（チルダ）で連結して `chatRoomId` を生成する（`"a_b~c"` と `"a~b_c"` に分離）。
+     - **Lazy Migration** を採用し、チャット画面を開いた際に親ドキュメント未存在（旧形式）を判定した場合のみ、ソート済み `participants` を持つ親ドキュメントを新規作成（`create`）する。Rules 側では未存在時の `get` 許可、ソート済み `participants`（`p[0] < p[1]`）と `(p[0] + '~' + p[1]) == chatRoomId` の一致検証、双方の `profiles` 実在確認、`update`/`delete` 禁止を強制し、失敗時も旧 `messages` を非破壊で保全する。
+   - **残存確認事項（【確認待ち】）**:
+     1. Ver.18.5 実コードにおける `chats/{chatRoomId}/messages/{msgId}` の具体的なフィールド名（送信者UID・送信者名・本文・タイムスタンプ等）。
+     2. Ver.18.5 における旧 `chatRoomId` の実際の生成式（旧 `_` 連結データが存在する場合の `~` 形式との互換・参照扱い）。
+     3. 過去に未ログイン仮UID（`MJ...`）で送信された旧メッセージが存在する場合の表示・移行扱い。
+     4. `users/{uid}.friends` のデータ形式確認（Rules でのフレンド関係照合可否の判定用）。
