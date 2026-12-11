@@ -1,1 +1,542 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
 
+    // =========================================================
+    // 共通バリデーション関数
+    // =========================================================
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isValidUid(uid) {
+      return uid is string && uid.matches('^[a-zA-Z0-9_-]{3,16}$');
+    }
+
+    function isOwner(uid) {
+      return isSignedIn() && request.auth.uid == uid;
+    }
+
+    function isValidRoomCode(code) {
+      return code is string && code.matches('^[0-9]{4}$');
+    }
+
+    function isValidSeatIndex(seatIdx) {
+      return seatIdx in ['0', '1', '2', '3'];
+    }
+
+    // =========================================================
+    // users/{uid} 検証（本人専用・平文passCode/stats禁止・legacyStats保護）
+    // =========================================================
+    function isValidUserFields(uid) {
+      return isOwner(uid)
+        && !('passCode' in request.resource.data)
+        && !('stats' in request.resource.data);
+    }
+
+    function isLegacyStatsUnchanged() {
+      return !('legacyStats' in resource.data)
+        ? !('legacyStats' in request.resource.data)
+        : ('legacyStats' in request.resource.data
+           && request.resource.data.legacyStats == resource.data.legacyStats);
+    }
+
+    match /users/{uid} {
+      allow get: if isOwner(uid);
+      allow list: if false;
+      allow create: if isValidUserFields(uid)
+        && !('legacyStats' in request.resource.data);
+      allow update: if isValidUserFields(uid)
+        && isLegacyStatsUnchanged();
+      allow delete: if false;
+    }
+
+    // =========================================================
+    // profiles/{uid} 検証（公開プロフィール・statsはCloud Functions専用）
+    // =========================================================
+    function hasOnlyAllowedProfileKeys() {
+      return request.resource.data.keys().hasOnly([
+        'uid', 'displayName', 'stats', 'createdAt', 'updatedAt'
+      ]);
+    }
+
+    function isValidDisplayName() {
+      return !('displayName' in request.resource.data)
+        || (request.resource.data.displayName is string
+            && request.resource.data.displayName.size() >= 1
+            && request.resource.data.displayName.size() <= 16);
+    }
+
+    match /profiles/{uid} {
+      allow get: if isSignedIn();
+      allow list: if false;
+      allow create: if isOwner(uid)
+        && hasOnlyAllowedProfileKeys()
+        && !('stats' in request.resource.data)
+        && isValidDisplayName();
+      allow update: if isOwner(uid)
+        && hasOnlyAllowedProfileKeys()
+        && !request.resource.data.diff(resource.data).affectedKeys().hasAny(['stats', 'uid', 'createdAt'])
+        && isValidDisplayName();
+      allow delete: if false;
+    }
+
+    // =========================================================
+    // mahjong_rooms/{code} 座席配列・点数保存則・状態別フィールド・遷移整合性検証
+    // =========================================================
+    function hasNoForbiddenRoomFields() {
+      return !request.resource.data.keys().hasAny([
+        'hands', 'myHand', 'playerHands', 'wall', 'deck', 'uraInds', 'stateJson'
+      ]);
+    }
+
+    function hasNoServerManagedMutation() {
+      return !request.resource.data.diff(resource.data).affectedKeys().hasAny([
+        'statsRecorded', 'statsProcessedAt', 'serverVerified', 'matchResultId'
+      ]);
+    }
+
+    // 座席配列検証（ロビー・対局開始共通：ホスト席0は有効UID必須、CPU席はnull許容、UID重複禁止、三麻は席3がnull必須）
+    function isValidSeatArray(arr, hostUid, playerCount) {
+      return arr is list
+        && arr.size() == 4
+        && isValidUid(arr[0])
+        && arr[0] == hostUid
+        && (arr[1] == null || isValidUid(arr[1]))
+        && (arr[2] == null || isValidUid(arr[2]))
+        && (arr[3] == null || isValidUid(arr[3]))
+        && (arr[1] == null || arr[0] != arr[1])
+        && (arr[2] == null || arr[0] != arr[2])
+        && (arr[3] == null || arr[0] != arr[3])
+        && (arr[1] == null || arr[2] == null || arr[1] != arr[2])
+        && (arr[1] == null || arr[3] == null || arr[1] != arr[3])
+        && (arr[2] == null || arr[3] == null || arr[2] != arr[3])
+        && (playerCount in [3, 4])
+        && (playerCount == 4 || arr[3] == null);
+    }
+
+    function isConsistentMemberUids(seatUids, memberUids) {
+      let expectedCount = (seatUids[0] != null ? 1 : 0)
+        + (seatUids[1] != null ? 1 : 0)
+        + (seatUids[2] != null ? 1 : 0)
+        + (seatUids[3] != null ? 1 : 0);
+      return memberUids is list
+        && memberUids.size() == expectedCount
+        && (seatUids[0] == null || seatUids[0] in memberUids)
+        && (seatUids[1] == null || seatUids[1] in memberUids)
+        && (seatUids[2] == null || seatUids[2] in memberUids)
+        && (seatUids[3] == null || seatUids[3] in memberUids);
+    }
+
+    // 短絡評価により CPU席(null)は無視し、人間UIDのみ profiles/{uid} の実在を検証
+    function allSeatProfilesExist(arr) {
+      return (arr[0] == null || exists(/databases/$(database)/documents/profiles/$(arr[0])))
+        && (arr[1] == null || exists(/databases/$(database)/documents/profiles/$(arr[1])))
+        && (arr[2] == null || exists(/databases/$(database)/documents/profiles/$(arr[2])))
+        && (arr[3] == null || exists(/databases/$(database)/documents/profiles/$(arr[3])));
+    }
+
+    function isValidSeatNameElement(val) {
+      return val == null || (val is string && val.size() <= 16);
+    }
+
+    function isValidSeatNamesList(arr) {
+      return arr is list
+        && arr.size() == 4
+        && isValidSeatNameElement(arr[0])
+        && isValidSeatNameElement(arr[1])
+        && isValidSeatNameElement(arr[2])
+        && isValidSeatNameElement(arr[3]);
+    }
+
+    function isValidSeatIsHumanList(arr) {
+      return arr is list
+        && arr.size() == 4
+        && (arr[0] is bool)
+        && (arr[1] is bool)
+        && (arr[2] is bool)
+        && (arr[3] is bool);
+    }
+
+    function isValidOptionalRoomMetadata(d) {
+      return (!('gameMode' in d) || (d.gameMode is string && d.gameMode.size() >= 1 && d.gameMode.size() <= 24))
+        && (!('seatNames' in d) || isValidSeatNamesList(d.seatNames))
+        && (!('seatIsHuman' in d) || isValidSeatIsHumanList(d.seatIsHuman))
+        && (!('seatProfilesJson' in d)
+            || d.seatProfilesJson == null
+            || (d.seatProfilesJson is string && d.seatProfilesJson.size() <= 8192));
+    }
+
+    // 点数合計・配列長・型・範囲の検証（四麻: 100,000点 / 三麻: 105,000点）
+    function isValidScoresAndKyotaku(d, playerCount) {
+      return ('scores' in d)
+        && ('kyotaku' in d)
+        && (d.scores is list)
+        && (d.kyotaku is int)
+        && d.kyotaku >= 0
+        && d.kyotaku % 1000 == 0
+        && (
+          (playerCount == 4
+            && d.scores.size() == 4
+            && d.scores[0] is int && d.scores[0] >= -500000 && d.scores[0] <= 500000
+            && d.scores[1] is int && d.scores[1] >= -500000 && d.scores[1] <= 500000
+            && d.scores[2] is int && d.scores[2] >= -500000 && d.scores[2] <= 500000
+            && d.scores[3] is int && d.scores[3] >= -500000 && d.scores[3] <= 500000
+            && (d.scores[0] + d.scores[1] + d.scores[2] + d.scores[3] + d.kyotaku) == 100000)
+          ||
+          (playerCount == 3
+            && (d.scores.size() == 3 || (d.scores.size() == 4 && d.scores[3] is int && d.scores[3] == 0))
+            && d.scores[0] is int && d.scores[0] >= -500000 && d.scores[0] <= 500000
+            && d.scores[1] is int && d.scores[1] >= -500000 && d.scores[1] <= 500000
+            && d.scores[2] is int && d.scores[2] >= -500000 && d.scores[2] <= 500000
+            && (d.scores[0] + d.scores[1] + d.scores[2] + d.kyotaku) == 105000)
+        );
+    }
+
+    function isValidRoomCreate(code) {
+      let d = request.resource.data;
+      return isSignedIn()
+        && isValidRoomCode(code)
+        && d.roomCode == code
+        && d.hostUid == request.auth.uid
+        && d.status == 'lobby'
+        && (!('initialSeatUids' in d) || d.initialSeatUids == null)
+        && d.keys().hasOnly([
+          'roomCode', 'status', 'hostUid', 'playerCount', 'gameMode',
+          'seatUids', 'memberUids', 'initialSeatUids',
+          'seatNames', 'seatIsHuman', 'seatProfilesJson',
+          'hostHeartbeat', 'createdAt', 'updatedAt'
+        ])
+        && hasNoForbiddenRoomFields()
+        && isValidOptionalRoomMetadata(d)
+        && isValidSeatArray(d.seatUids, request.auth.uid, d.playerCount)
+        && isConsistentMemberUids(d.seatUids, d.memberUids);
+    }
+
+    function isSeatInfoUnchanged() {
+      let d = request.resource.data;
+      return d.seatUids == resource.data.seatUids
+        && d.memberUids == resource.data.memberUids
+        && ('initialSeatUids' in resource.data)
+        && ('initialSeatUids' in d)
+        && d.initialSeatUids == resource.data.initialSeatUids;
+    }
+
+    function isValidRoomStatusTransition() {
+      let prevStatus = resource.data.status;
+      let nextStatus = request.resource.data.status;
+      let d = request.resource.data;
+      let changed = d.diff(resource.data).affectedKeys();
+
+      return (
+        // 1. lobby -> lobby（入退出・プロフィール・ハートビートのみ更新可）
+        (prevStatus == 'lobby' && nextStatus == 'lobby'
+          && (!('initialSeatUids' in d) || d.initialSeatUids == null)
+          && isValidSeatArray(d.seatUids, resource.data.hostUid, resource.data.playerCount)
+          && changed.hasOnly([
+            'seatUids', 'memberUids', 'seatNames', 'seatIsHuman',
+            'seatProfilesJson', 'hostHeartbeat', 'updatedAt'
+          ]))
+        ||
+        // 2. lobby -> playing（CPU混在許容：人間1〜playerCount名、initialSeatUids == seatUids確定）
+        (prevStatus == 'lobby' && nextStatus == 'playing'
+          && ('initialSeatUids' in d)
+          && d.initialSeatUids == d.seatUids
+          && isValidSeatArray(d.initialSeatUids, resource.data.hostUid, resource.data.playerCount)
+          && allSeatProfilesExist(d.initialSeatUids)
+          && (!changed.hasAny(['scores', 'kyotaku'])
+              || isValidScoresAndKyotaku(d, resource.data.playerCount))
+          && changed.hasOnly([
+            'status', 'seatUids', 'memberUids', 'initialSeatUids',
+            'seatNames', 'seatIsHuman', 'seatProfilesJson',
+            'hostHeartbeat', 'scores', 'kyotaku', 'updatedAt'
+          ]))
+        ||
+        // 3. lobby -> closed
+        (prevStatus == 'lobby' && nextStatus == 'closed'
+          && (!('initialSeatUids' in d) || d.initialSeatUids == null)
+          && changed.hasOnly([
+            'status', 'hostHeartbeat', 'closedAt', 'updatedAt'
+          ]))
+        ||
+        // 4. playing -> playing（seatUids / memberUids / initialSeatUids 変更禁止、CPU代打はseatIsHumanで更新）
+        (prevStatus == 'playing' && nextStatus == 'playing'
+          && isSeatInfoUnchanged()
+          && (!changed.hasAny(['scores', 'kyotaku'])
+              || isValidScoresAndKyotaku(d, resource.data.playerCount))
+          && changed.hasOnly([
+            'seatNames', 'seatIsHuman', 'seatProfilesJson',
+            'hostHeartbeat', 'scores', 'kyotaku', 'updatedAt'
+          ]))
+        ||
+        // 5. playing -> finished（終局確定・点数保存則必須・座席情報変更禁止）
+        (prevStatus == 'playing' && nextStatus == 'finished'
+          && isSeatInfoUnchanged()
+          && isValidScoresAndKyotaku(d, resource.data.playerCount)
+          && changed.hasOnly([
+            'status', 'scores', 'kyotaku', 'roundResult',
+            'hostHeartbeat', 'finishedAt', 'updatedAt'
+          ]))
+        ||
+        // 6. playing -> closed（seatUids / memberUids / initialSeatUids 変更禁止）
+        (prevStatus == 'playing' && nextStatus == 'closed'
+          && isSeatInfoUnchanged()
+          && changed.hasOnly([
+            'status', 'hostHeartbeat', 'closedAt', 'updatedAt'
+          ]))
+        ||
+        // 7. finished -> finished（終局後待機・確定スコア及び座席情報不変）
+        (prevStatus == 'finished' && nextStatus == 'finished'
+          && isSeatInfoUnchanged()
+          && changed.hasOnly([
+            'hostHeartbeat', 'updatedAt'
+          ]))
+        ||
+        // 8. finished -> closed（確定スコア及び座席情報不変）
+        (prevStatus == 'finished' && nextStatus == 'closed'
+          && isSeatInfoUnchanged()
+          && changed.hasOnly([
+            'status', 'hostHeartbeat', 'closedAt', 'updatedAt'
+          ]))
+      );
+    }
+
+    function isValidRoomUpdate() {
+      let d = request.resource.data;
+      return isSignedIn()
+        && resource.data.hostUid == request.auth.uid
+        && d.roomCode == resource.data.roomCode
+        && d.hostUid == resource.data.hostUid
+        && d.playerCount == resource.data.playerCount
+        && (!('gameMode' in resource.data) || d.gameMode == resource.data.gameMode)
+        && (!('createdAt' in resource.data) || d.createdAt == resource.data.createdAt)
+        && hasNoForbiddenRoomFields()
+        && hasNoServerManagedMutation()
+        && isValidOptionalRoomMetadata(d)
+        && isValidSeatArray(d.seatUids, resource.data.hostUid, resource.data.playerCount)
+        && isConsistentMemberUids(d.seatUids, d.memberUids)
+        && isValidRoomStatusTransition();
+    }
+
+    match /mahjong_rooms/{code} {
+      allow get: if isSignedIn();
+      allow list: if false;
+      allow create: if isValidRoomCreate(code);
+      allow update: if isValidRoomUpdate();
+      allow delete: if false;
+
+      function roomExists() {
+        return exists(/databases/$(database)/documents/mahjong_rooms/$(code));
+      }
+
+      function roomData() {
+        return get(/databases/$(database)/documents/mahjong_rooms/$(code)).data;
+      }
+
+      function isRoomHost() {
+        return isSignedIn() && roomExists() && roomData().hostUid == request.auth.uid;
+      }
+
+      function isRoomMember() {
+        return isSignedIn()
+          && roomExists()
+          && (roomData().memberUids is list)
+          && (request.auth.uid in roomData().memberUids);
+      }
+
+      function isSeatPlayer(seatIdx) {
+        return isSignedIn()
+          && roomExists()
+          && isValidSeatIndex(seatIdx)
+          && (roomData().seatUids is list)
+          && roomData().seatUids.size() == 4
+          && roomData().seatUids[int(seatIdx)] == request.auth.uid;
+      }
+
+      // 各ゲスト専用個別盤面状態
+      match /seats/{seatIdx} {
+        allow get: if isRoomHost() || isSeatPlayer(seatIdx);
+        allow list: if isRoomHost();
+        allow create, update, delete: if isRoomHost() && isValidSeatIndex(seatIdx);
+
+        // カットイン・ロビー・対局中イベント通知
+        match /events/{eventId} {
+          allow get, list: if isRoomHost() || isSeatPlayer(seatIdx);
+          allow create: if isRoomHost() && isValidSeatIndex(seatIdx);
+          allow update: if false;
+          allow delete: if isRoomHost() || isSeatPlayer(seatIdx);
+        }
+      }
+
+      // 入室要求・打牌・鳴き・和了アクション（状態・権限・形式厳格検証）
+      function isValidActionSchema() {
+        let d = request.resource.data;
+        return d.keys().hasAll(['uid', 'type'])
+          && d.keys().hasOnly([
+            'uid', 'type', 'seatIdx', 'name', 'displayName',
+            'text', 'tile', 'tiles', 'callTiles', 'kanType',
+            'msgJson', 'profileJson', 'createdAt'
+          ])
+          && d.uid == request.auth.uid
+          && d.type is string
+          && (!('seatIdx' in d) || (d.seatIdx is int && d.seatIdx >= 0 && d.seatIdx <= 3))
+          && (!('name' in d) || (d.name is string && d.name.size() >= 1 && d.name.size() <= 16))
+          && (!('displayName' in d) || (d.displayName is string && d.displayName.size() >= 1 && d.displayName.size() <= 16))
+          && (!('text' in d) || (d.text is string && d.text.size() >= 1 && d.text.size() <= 200))
+          && (!('tile' in d) || (d.tile is string && d.tile.size() >= 1 && d.tile.size() <= 8))
+          && (!('tiles' in d) || (d.tiles is list && d.tiles.size() <= 14))
+          && (!('callTiles' in d) || (d.callTiles is list && d.callTiles.size() <= 4))
+          && (!('kanType' in d) || (d.kanType is string && d.kanType.size() >= 1 && d.kanType.size() <= 16))
+          && (!('msgJson' in d) || (d.msgJson is string && d.msgJson.size() <= 4096))
+          && (!('profileJson' in d) || (d.profileJson is string && d.profileJson.size() <= 4096))
+          && (!('createdAt' in d) || d.createdAt is timestamp);
+      }
+
+      function isAllowedActionForStateAndRole() {
+        let rStatus = roomData().status;
+        let aType = request.resource.data.type;
+        return (
+          // ロビー中：未着席ユーザーは入室要求(join)のみ許可
+          (rStatus == 'lobby' && !isRoomMember() && aType == 'join')
+          ||
+          // ロビー中：着席済みメンバーは退出・ロビーチャット・準備のみ許可
+          (rStatus == 'lobby' && isRoomMember() && (aType in ['leave', 'chat', 'ready']))
+          ||
+          // 対局中：参加者本人のみ対局アクションを許可
+          (rStatus == 'playing' && isRoomMember() && (aType in [
+            'discard', 'pon', 'chi', 'kan', 'riichi', 'ron', 'tsumo',
+            'kyushu', 'pass', 'skip', 'ready', 'next_round',
+            'chat', 'leave', 'sync_request'
+          ]))
+        );
+      }
+
+      match /actions/{actionId} {
+        allow get, list: if isRoomHost();
+        allow create: if isSignedIn()
+          && roomExists()
+          && isValidActionSchema()
+          && isAllowedActionForStateAndRole();
+        allow update: if false;
+        allow delete: if isRoomHost();
+      }
+
+      // 入室可否・割り当て座席の応答（Phase 2 の index.html 改修時に詳細フィールド確定）
+      match /join_replies/{targetUid} {
+        allow get: if isRoomHost() || isOwner(targetUid);
+        allow list: if isRoomHost();
+        allow create, update: if isRoomHost()
+          && isValidUid(targetUid)
+          && request.resource.data.keys().size() <= 10;
+        allow delete: if isRoomHost() || isOwner(targetUid);
+      }
+    }
+
+    // =========================================================
+    // chats/{chatRoomId} フレンド1対1チャット（Lazy Migration ＆ ~区切りID）
+    // =========================================================
+    function isValidChatCreate(chatRoomId) {
+      let p = request.resource.data.participants;
+      return isSignedIn()
+        && p is list
+        && p.size() == 2
+        && isValidUid(p[0])
+        && isValidUid(p[1])
+        && p[0] < p[1]
+        && request.auth.uid in p
+        && (p[0] + '~' + p[1]) == chatRoomId
+        && exists(/databases/$(database)/documents/profiles/$(p[0]))
+        && exists(/databases/$(database)/documents/profiles/$(p[1]));
+    }
+
+    match /chats/{chatRoomId} {
+      allow get: if isSignedIn() && (
+        resource == null ||
+        (resource.data.participants is list && request.auth.uid in resource.data.participants)
+      );
+      allow list: if false;
+      allow create: if isValidChatCreate(chatRoomId);
+      allow update, delete: if false;
+
+      function parentChatExists() {
+        return exists(/databases/$(database)/documents/chats/$(chatRoomId));
+      }
+
+      function isChatParticipant() {
+        return isSignedIn()
+          && parentChatExists()
+          && (get(/databases/$(database)/documents/chats/$(chatRoomId)).data.participants is list)
+          && (request.auth.uid in get(/databases/$(database)/documents/chats/$(chatRoomId)).data.participants);
+      }
+
+      function isValidChatMessage() {
+        let d = request.resource.data;
+        return d.keys().hasAll(['senderUid', 'senderName', 'text', 'createdAt'])
+          && d.keys().hasOnly(['senderUid', 'senderName', 'text', 'createdAt', 'inviteRoomCode'])
+          && d.senderUid == request.auth.uid
+          && d.senderName is string
+          && d.senderName.size() >= 1
+          && d.senderName.size() <= 16
+          && d.text is string
+          && d.text.size() >= 1
+          && d.text.size() <= 200
+          && d.createdAt is timestamp
+          && (!('inviteRoomCode' in d)
+              || d.inviteRoomCode == null
+              || (d.inviteRoomCode is string && d.inviteRoomCode.matches('^[0-9]{4}$')));
+      }
+
+      match /messages/{msgId} {
+        allow get, list: if isChatParticipant();
+        allow create: if isChatParticipant() && isValidChatMessage();
+        allow update, delete: if false;
+      }
+    }
+
+    // =========================================================
+    // feedbacks/{feedbackId} ご意見・バグ報告（投稿のみ許可・閲覧全面禁止）
+    // =========================================================
+    function isValidFeedbackCreate() {
+      let d = request.resource.data;
+      return isSignedIn()
+        && d.keys().hasAll(['senderUid', 'text', 'createdAt'])
+        && d.keys().hasOnly([
+          'version', 'category', 'text', 'senderName',
+          'senderUid', 'context', 'userAgent', 'createdAt'
+        ])
+        && d.senderUid == request.auth.uid
+        && d.text is string
+        && d.text.size() >= 1
+        && d.text.size() <= 1000
+        && d.createdAt is timestamp
+        && (!('version' in d) || (d.version is string && d.version.size() <= 32))
+        && (!('category' in d) || (d.category is string && d.category.size() <= 32))
+        && (!('senderName' in d) || (d.senderName is string && d.senderName.size() <= 32))
+        && (!('context' in d)
+            || (d.context is string && d.context.size() <= 500)
+            || (d.context is map && d.context.size() <= 10))
+        && (!('userAgent' in d) || (d.userAgent is string && d.userAgent.size() <= 300));
+    }
+
+    match /feedbacks/{feedbackId} {
+      allow read: if false;
+      allow create: if isValidFeedbackCreate();
+      allow update, delete: if false;
+    }
+
+    // =========================================================
+    // サーバー専用コレクション（クライアントアクセス全面禁止）
+    // =========================================================
+    match /auth_verifiers/{userId} {
+      allow read, write: if false;
+    }
+
+    match /match_results/{code} {
+      allow read, write: if false;
+    }
+
+    match /{document=**} {
+      allow read, write: if false;
+    }
+  }
+}
