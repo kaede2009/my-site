@@ -9,22 +9,28 @@
 
 ## 2. フェーズ別 開発優先順位
 
+### Phase 0：【現在地・実装着手前】オーナー判断事項の確定 ＆ 仕様確認
+コード変更・Emulator構築の前に、未確定の設計選択肢（認証方式・UI導線・途中切断戦績・旧チャット移行）およびコード確認項目（初期持ち点オプション有無・旧メッセージ構造）を確定し、3ドキュメントに反映する。
+
+---
+
 ### Phase 1：【最優先】認証移行基盤・Rules・Cloud Functions の構築と Emulator 検証
-フロントエンド改修の前に、Custom Token 認証・セキュリティルール・オンライン戦績集計のバックエンド基盤を構築し、ローカル Emulator で検証する。
+確定した仕様に基づき、バックエンド基盤を構築して Firebase Emulator で検証する。
 - **対象ファイル**: `firestore.rules`, `firestore.rules.test.js`, `functions/index.js`, `functions/test/recordOnlineMatchStats.test.js`, `firebase.json`
 - **作業内容**:
-  1. **Custom Token 認証＆既存アカウント移行関数の実装**:
-     - ID・合言葉を検証して Firebase Custom Token を発行する Cloud Functions を実装する。
-     - 初回ログイン時に旧 `users/{uid}.passCode` を検証し、`auth_verifiers/{uid}` へハッシュ移行＋旧 `stats` を `legacyStats` へ退避＋平文 `passCode` 削除を行う移行ロジックを組み込む。
+  1. **Custom Token 認証・新規登録・既存移行関数の実装**:
+     - 新規登録（トランザクションによるID重複確認・`auth_verifiers` / `users` / `profiles` 一括作成）と既存アカウント移行（旧 `passCode` 検証・`legacyStats` 退避・平文削除）を分離して実装する。
+     - ハッシュ化、試行回数制限、共通エラー応答、App Check 連携を組み込む。
   2. **Ver.18.5 構造に適合した `firestore.rules` の作成**:
      - `mahjong_rooms/{code}` の `seatUids` / `memberUids` 整合性、`seats/{seatIdx}`・`events`・`join_replies` の本人限定閲覧、`actions` の権限を定義する。
-     - `users/{uid}`（`legacyStats` / `localStats`）、`profiles/{uid}.stats`（サーバー専用更新）、`chats/{chatRoomId}`（`participants` 2名限定）、`feedbacks`（投稿専用）のルールを定義する。
+     - `users/{uid}`（`legacyStats` / `localStats`）、`profiles/{uid}.stats`（サーバー専用更新）、`chats/{chatRoomId}`（`create` のみ許可・`update`/`delete` 禁止による `participants` 不変保証）、`feedbacks`（投稿専用）を定義する。
   3. **オンライン戦績集計 Cloud Functions (`recordOnlineMatchStats`) の実装**:
-     - `status: 'playing' -> 'finished'` をトリガーに、人間2名以上の対局のみ集計する（人間1名＋CPUのみは除外）。
-     - 点棒保存則（四麻 `sum(scores) + kyotaku == 100000` / 三麻 `105000`、マイナス点許容）と二重集計防止（`match_results/{code}`）を実装する。
+     - `status: 'playing' -> 'finished'` をトリガーに、人間2名以上（`initialHumanUids.length >= 2`）の対局のみ集計する（人間1名＋CPUのみは除外）。
+     - 点数保存則（四麻 `sum(scores) + kyotaku == 100000` / 三麻 `105000`、`kyotaku` は1000点単位の供託点数、マイナス点許容）と二重集計防止（`match_results/{code}`）を検証する。
+     - オーナー決定済みのルールに従い、途中切断プレイヤーの戦績を処理する。
   4. **Firebase Emulator での自動テスト実施**:
-     - Firestore Rules テストおよび Cloud Functions テストを Emulator 上で実行し、全件パスを確認する。
-- **完了条件**: Emulator 上で認証移行・権限制御・戦績集計のテストがすべてパスしていること（この段階では本番デプロイ未実施）。
+     - Rules テストおよび Functions テストを Emulator 上で実行し、全件パスを確認する。
+- **完了条件**: Emulator 上で新規登録・既存移行・権限制御・点数保存則検証・戦績集計のテストがすべてパスしていること（本番デプロイ未実施）。
 
 ---
 
@@ -32,25 +38,18 @@
 Emulator 検証済みのルール・Functions に合わせて `index.html` を最小限の差分で改修する。
 - **対象ファイル**: `index.html`
 - **作業内容**:
-  1. **ログイン処理の Custom Token 対応**:
-     - `loginOrRegisterCloudAccount()` および自動セッション復元を Cloud Functions 経由の `signInWithCustomToken()` に切り替える。
-  2. **戦績保存・表示の3層分離対応**:
-     - 旧戦績の閲覧枠（`legacyStats`）、CPU戦の保存・リセット先（`users/{uid}.localStats`）、オンライン戦の読み取り専用表示（`profiles/{uid}.stats`）を分離する。
-  3. **ルーム座席管理（`seatUids` / `memberUids`）と終局（`finished`）更新の実装**:
-     - 部屋作成・入室承認・離席・CPU代打切り替え時に `seatUids`・`memberUids`・`seatIsHuman`・`seatNames` を同時に整合更新する。
-     - `join_replies` のドキュメントIDを `clientId` から `uid` へ統一する。
-     - `showFinalStandings()` 時に `status: 'finished'`、`scores`、`kyotaku`、`roundResult` を Firestore へ書き込み、Cloud Functions による全参加者戦績集計を発火させる。
-  4. **フレンドチャット親ドキュメント補完 ＆ ご意見箱閲覧UI削除**:
-     - `openFriendChat()` / `sendFriendChatMsg()` で親ドキュメント `chats/{chatRoomId}`（`participants`）が存在しない場合に自動作成する。
-     - `toggleFeedbackAdminView()` と `loadFeedbackListFromCloud()` および「📋 報告一覧を見る」ボタンを削除する。
-- **完了条件**: `作業用` ブランチ＋Emulator／検証環境で、ログイン・CPU戦・オンライン戦（ホスト／ゲスト双方）・チャット・フィードバック投稿がすべて正常動作すること。
+  1. **ログイン・新規登録処理の Custom Token 対応**（オーナー決定済みのUI導線・匿名認証方針に従う）。
+  2. **戦績保存・表示の3層分離対応**（`legacyStats` 閲覧、`users/{uid}.localStats` 保存、`profiles/{uid}.stats` 読み取り専用表示）。
+  3. **ルーム座席管理（`seatUids` / `memberUids` / `initialHumanUids`）と終局（`finished`）更新の実装**（`join_replies` の `uid` キー統一、`showFinalStandings()` での `status: 'finished'`・`scores`・`kyotaku` 書き込み）。
+  4. **フレンドチャット親ドキュメント新規作成分離（`getDoc` → 未存在時のみ `setDoc`）＆ ご意見箱閲覧UI削除**（`toggleFeedbackAdminView()`・`loadFeedbackListFromCloud()`・閲覧ボタン削除）。
+- **完了条件**: `作業用` ブランチ＋Emulator／検証環境で、全機能が正常動作すること。
 
 ---
 
 ### Phase 3：【優先度：中】本番デプロイ ＆ 既存データ移行確認
 - **作業内容**:
-  1. Firebase Blaze プランおよび予算アラートを確認したうえで、`firestore.rules` と Cloud Functions をデプロイする。
-  2. テスト用アカウントで旧 `passCode` → ハッシュ移行、および旧 `stats` → `legacyStats` 退避が正常に完了することを確認する。
+  1. Firebase Blaze プランおよび予算アラートを確認したうえで、`firestore.rules` と Cloud Functions をデプロイする（事前一括移行を採用した場合は旧チャット移行スクリプトも実行）。
+  2. テスト用アカウントで新規登録および旧 `passCode` → ハッシュ移行・旧 `stats` → `legacyStats` 退避が正常に完了することを確認する。
   3. オーナー承認後、`作業用` ブランチを `main` ブランチへ反映する。
 
 ---
