@@ -9,8 +9,8 @@
 
 ## 2. フェーズ別 開発優先順位
 
-### Phase 0：【現在地・実装着手前】コード調査完了 ＆ Firebase コンソール実データ確認待ち
-実装・Emulatorテストの前に、旧データ構造と仕様の最終確認を完了する。
+### Phase 0：【完了】コード調査 ＆ Firebase コンソール実データ確認
+実装・Emulatorテストの前に、旧データ構造と仕様の最終確認を完了した。
 - **確定済み方針（コード調査完了・設計書反映済み）**:
   - 未ログインユーザーはローカル機能のみ（オンライン利用時は正式ログイン必須・匿名認証なし）。
   - 「ログイン」と「新規登録」のUI導線・サーバー処理を分離。
@@ -26,13 +26,12 @@
   - **フレンドチャット（`chats`）と `friends` の構造確定**:
     - `messages` の実フィールド（`senderUid`, `senderName`, `text`, `createdAt`, `inviteRoomCode`）、旧 `_` 連結式、仮UID（`MJ...`）混在、`users/{uid}.friends` のオブジェクト配列構造を確認済み。
     - ソート済み `participants`（`p[0] < p[1]`）を `~` 区切りで連結した `chatRoomId`（衝突対策済み）に統一し、**Lazy Migration**（チャット画面オープン時に旧形式判定→親ドキュメントのみ作成、重複防止・失敗時旧データ保全）で移行する。
-- **残りの確定待ち項目（Phase 0 完了条件）**:
-  1. **【コンソール実データ確認待ち】Firebase コンソール上での `users` および `chats` の実データ目視確認**:
-     - 実際の本番 Firestore データをコンソール上で確認し、想定外のフィールド構造や破損ドキュメントが存在しないことを確認したうえで、Phase 0 を正式完了とする。
+- **Phase 0 実データ確認結果（正式完了）**:
+  - Firebase Console にて本番対象プロジェクト（`majong-online` / `(default)`）の Cloud Firestore を目視確認した結果、既存コレクション（`users` / `chats` 等）は **0件** であり、想定外のフィールド構造や破損ドキュメントが存在しないことを確認した。後方互換（旧 `passCode` 移行およびチャット Lazy Migration）は安全策として設計通りに維持し、Phase 0 を正式完了とした。
 
 ---
 
-### Phase 1：【最優先】認証移行基盤・Rules・Cloud Functions の構築と Emulator 検証
+### Phase 1：【現在地・最優先】認証移行基盤・Rules・Cloud Functions の構築と Emulator 検証
 確定した仕様に基づき、バックエンド基盤を構築して Firebase Emulator で検証する。
 - **対象ファイル**: `firestore.rules`, `firestore.rules.test.js`, `functions/index.js`, `functions/test/recordOnlineMatchStats.test.js`, `firebase.json`
 - **作業内容**:
@@ -46,7 +45,7 @@
      - `users/{uid}`（`legacyStats` / `localStats`）、`profiles/{uid}.stats`（サーバー専用更新）、`chats/{chatRoomId}`（未存在時の `get` 許可、`create` 時の本人包含・ソート順 `p[0] < p[1]`・`~` 区切り `(p[0] + '~' + p[1]) == chatRoomId` 一致検証・相手実在検証、`update`/`delete` 禁止による `participants` 不変保証）、`feedbacks`（投稿専用）を定義する。
   3. **オンライン戦績集計 Cloud Functions (`recordOnlineMatchStats`) の実装**:
      - `status: 'playing' -> 'finished'` をトリガーに、`initialSeatUids` の非 `null` 要素数が2名以上の対局のみ集計する（人間1名＋CPUのみは除外）。
-     - ホスト側のみで実行されていた戦績保存漏れを解消するため、`initialSeatUids` に記録された**参加した全人間プレイヤー（ホストおよび全ゲスト席、途中切断者を含む）**の最終席の点数・順位を `profiles/{uid}.stats` へ一括集計・更新する。
+     - ホスト側のみで実行されていた戦績保存漏れを解消するため、`initialSeatUids` に記録された**参加した全人間プレイヤー（ホストおよび全ゲスト席、途中切断者を含む）**の最終席の点数・順位を記録する。
      - 点数保存則（確定した固定基準値：四麻 `sum(scores) + kyotaku === 100000`、三麻 `sum(scores) + kyotaku === 105000`、`kyotaku` は1000点単位の供託点数、マイナス点許容）と二重集計防止（`match_results/{code}`）を検証する。
   4. **Firebase Emulator での自動テスト実施（必須検証項目）**:
      - **新規登録の競合テスト**：同じ `userId` で複数の新規登録が同時に実行された際、Firestore Transaction によって一方だけが成功し、他方が重複エラーで拒否されることを検証する。
