@@ -9,13 +9,20 @@
 ## 2. セキュリティ・認証に関する課題（重要度：高）
 
 1. **独自ID・平文 `passCode` 認証からの移行と「ログイン／新規登録」UI分離（方針確定済み）**
-   - **現状（Ver.18.5）**: Firebase Authentication を使用せず、`users/{userId}` に平文 `passCode` を保存してクライアント側で直接照合している。また、ログインと新規登録が1ボタンで自動分岐する構造になっている。
+   - **現状（Ver.18.5）**:
+     - Firebase Authentication を使用せず、Firestore の `users/{userId}` に平文 `passCode` を保存してクライアント側で直接照合している。
+     - ブラウザの `localStorage` キー `mahjong_cloud_auth_v1`（`CLOUD_AUTH_KEY`）にも `{ userId, passCode }` が平文（JSON）で保存されており、自動セッション復元等で参照されている。
+     - ログインと新規登録が1ボタンで自動分岐する構造になっている。
    - **対応方針（確定）**:
      - UI上で「ログイン」と「新規登録」の導線を明確に分離する。
-     - Cloud Functions で新規登録関数（トランザクションでのID重複確認・同時実行競合制御・初期作成）とログイン関数（ハッシュ検証・旧アカウント移行＋平文削除）を分離し、Firebase Custom Token（`request.auth.uid == userId`）を発行する。
+     - Cloud Functions で新規登録関数（`registerAccount`：トランザクションでのID重複確認・同時実行競合制御・初期作成）とログイン・移行関数（`loginAccount`：ハッシュ検証・旧アカウント移行＋Firestore上の平文 `passCode` 削除）を分離し、Firebase Custom Token（`request.auth.uid == userId`）を発行する。
+     - **旧 `localStorage` 認証情報の安全移行と削除ルール**:
+       - Firebase Auth 移行後の初回ログイン・既存アカウント移行時には、端末内の `mahjong_cloud_auth_v1`（`{ userId, passCode }`）を移行用認証情報として利用する。
+       - **サーバー側での認証・アカウント移行処理および `signInWithCustomToken` がすべて成功した後にのみ**、旧 `localStorage` データ（`mahjong_cloud_auth_v1`）を削除する（**移行成功前は絶対に削除しない**）。
+       - 移行完了後、および新規登録・通常ログイン以降は、`localStorage` を含むクライアントストレージへ平文 `passCode` を一切保存しない。
 
 2. **未ログインユーザー（仮UID `MJ...`）のオンライン利用制限（方針確定済み）**
-   - **現状（Ver.18.5）**: クラウドアカウント未ログインでもローカル生成の仮UIDでネット対戦・フレンドチャットを利用できる。
+   - **現状（Ver.18.5）**: クラウドアカウント未ログインでもローカル生成の仮UID（`MJ` + 英数字6桁）でネット対戦・フレンドチャットを利用できる。
    - **対応方針（確定）**: 匿名認証は導入せず、オンライン対戦・フレンド・チャット利用時は正式ログイン（ID・合言葉）を必須とし、未ログイン時はCPU戦等のローカル機能のみ利用可能とする。
 
 3. **既存 `seats/{seatIdx}` 構造に対するアクセス制御の欠如（方針確定済み）**
@@ -34,13 +41,18 @@
    - **現状（Ver.18.5）**: CPU戦とオンライン戦の結果が区別なく `users/{uid}.stats` に合算されており、過去データから両者を正確に分離できない。
    - **対応方針（確定）**: 既存データは `users/{uid}.legacyStats` に読み取り専用アーカイブとして保存し、今後は CPU戦を `users/{uid}.localStats`、オンライン戦を `profiles/{uid}.stats`（Cloud Functions 専用更新）へ分離する。
 
-2. **ゲスト参加時のオンライン戦績記録漏れバグ ＆ `initialSeatUids` による途中切断プレイヤーの成績記録（方針確定済み）**
-   - **現状（Ver.18.5）**: `showFinalStandings()` でホスト（`idx === 0`）のみ `recordMatchStanding()` を実行しており、ゲストの対局数・順位・最高持ち点が記録されていない。また、ゲスト切断後にCPU代打へ切り替わると元のプレイヤーUIDが失われる。
-   - **対応方針（確定）**: 対局開始時（`playing` 遷移時）に `initialSeatUids` をその時点の `seatUids` と完全一致させて保存し、Security Rules で重複排除・実在UID検証・対局開始後の変更不可を強制する。終局時（`status: 'finished'`）に Cloud Functions 側で `initialSeatUids` を参照し、元の人間プレイヤー全員（2名以上の対局）の最終席の点数・順位を記録する。
+2. **ゲスト側の終局戦績保存漏れバグ ＆ `initialSeatUids` による全人間プレイヤー一括集計（方針確定済み）**
+   - **現状（Ver.18.5）**: 終局処理 `showFinalStandings()` 内の `recordMatchStanding(myRank, scores[0])` がホスト端末（座席 `0`）でのみ実行され、ゲスト端末へは表示用の `modalData` のみが送信されるため、ゲスト側（`mySeat > 0`）の通算対局数・順位内訳・最高持ち点が一切記録されない。また、ゲスト切断後にCPU代打へ切り替わると元のプレイヤーUIDが失われる。
+   - **対応方針（確定）**:
+     - クライアント側でのオンライン戦績更新を廃止する。
+     - 対局開始時（`lobby -> playing` 遷移時）に `initialSeatUids` をその時点の `seatUids` と完全一致させて保存し、Security Rules で重複排除・実在UID検証・対局開始後の変更不可を強制する。
+     - Phase 1 の Cloud Functions（`recordOnlineMatchStats`）において、終局時（`status: 'finished'`）に `initialSeatUids` を参照し、**参加した全人間プレイヤー（ホストおよび全ゲスト席、途中切断者を含む／人間2名以上の対局）の戦績をサーバー側で一括集計・更新**する。
 
-3. **初期持ち点オプションの有無確認と点数保存則の動的計算（【未確定・確認待ち】）**
+3. **点数保存則の固定基準確定と終局ステータス（`finished`）遷移の追加（コード調査確定・方針確定済み）**
    - **現状（Ver.18.5）**: ルーム状態は `lobby -> playing -> closed` のみで `finished` 更新処理がない。`kyotaku` は供託点数そのもの（1000点単位の整数）で保存されている。
-   - **未確定課題**: ルーム作成時に初期持ち点を変更できるオプションが存在するかが未確認のため、固定値（四麻 `100000` / 三麻 `105000`）を前提とせず、ルーム設定値（例：`initialScore`）に応じて総和基準値（`initialScore * playerCount`）を動的に計算・検証できる設計にすべきかコード確認のうえ決定する。
+   - **調査結果と対応方針（確定）**:
+     - Phase 0 のコード調査（`startSoloMatch` / `startNetMatchAsHost` 等）により、初期持ち点変更オプションは存在せず、**四麻 25,000点・三麻 35,000点の完全固定値**であることが確定した。
+     - 終局時にホストが `status: 'finished'` へ遷移して最終 `scores`・`kyotaku` を確定保存し、Cloud Functions 側では固定不変条件（四麻：`sum(scores) + kyotaku === 100000`、三麻：`sum(scores) + kyotaku === 105000`、各要素 `[-500000, 500000]` の整数）で検証する。
 
 4. **ホスト権威モデルにおけるスコア改ざん耐性の限界（将来課題）**
    - **課題**: ホスト端末が最終点数を算出する構造上、悪意あるホストによる点数保存則を満たした虚偽スコア送信は完全には防げないため、将来課題（Phase 5）として残す。
@@ -49,13 +61,15 @@
 
 ## 4. チャット・通信同期に関する課題（重要度：中）
 
-1. **フレンドチャット親ドキュメント（`chats/{chatRoomId}`）の Lazy Migration、`chatRoomId` 衝突対策、および旧データ構造確認（移行・ID生成方式確定・実コード確認待ち）**
+1. **フレンドチャット親ドキュメント（`chats/{chatRoomId}`）の Lazy Migration、`chatRoomId` 衝突対策、および旧データ構造の整理（コード調査完了・コンソール実データ確認待ち）**
    - **現状（Ver.18.5）**: `chats/{chatRoomId}/messages/{msgId}` に直接メッセージを追加しており、親ドキュメント `chats/{chatRoomId}` が存在しない。またアカウントIDに `_` が許可されている（`^[a-zA-Z0-9_-]{3,16}$`）ため、UIDを `_` で連結すると `["a_b", "c"]` と `["a", "b_c"]` がどちらも `"a_b_c"` となり衝突する。
+   - **コード調査で確定した現行構造**:
+     1. **`messages/{msgId}` の保存フィールド**: `senderUid`（string）、`senderName`（string）、`text`（string）、`createdAt`（Timestamp）、`inviteRoomCode`（string, 任意・4桁部屋番号）。
+     2. **旧 `chatRoomId` 生成式**: `[uidA, uidB].sort().join('_')` で生成されている。
+     3. **仮UID混在**: 未ログイン時の仮UID（`MJ` + 英数字6桁）が `senderUid` に入った過去メッセージが存在する。
+     4. **`users/{uid}.friends` の構造**: UID文字列配列ではなく、戦績キャッシュを含む**オブジェクト配列**（`[{ uid, name, matches, ranks, highScore, bestHand, updatedAt }, ...]`）で保存されている。
    - **対応方針（確定）**:
      - `participants` を辞書順昇順（`[uidA, uidB].sort()`）で統一したうえで、UIDに使用できない区切り文字 `~`（チルダ）で連結して `chatRoomId` を生成する（`"a_b~c"` と `"a~b_c"` に分離）。
      - **Lazy Migration** を採用し、チャット画面を開いた際に親ドキュメント未存在（旧形式）を判定した場合のみ、ソート済み `participants` を持つ親ドキュメントを新規作成（`create`）する。Rules 側では未存在時の `get` 許可、ソート済み `participants`（`p[0] < p[1]`）と `(p[0] + '~' + p[1]) == chatRoomId` の一致検証、双方の `profiles` 実在確認、`update`/`delete` 禁止を強制し、失敗時も旧 `messages` を非破壊で保全する。
-   - **残存確認事項（【確認待ち】）**:
-     1. Ver.18.5 実コードにおける `chats/{chatRoomId}/messages/{msgId}` の具体的なフィールド名（送信者UID・送信者名・本文・タイムスタンプ等）。
-     2. Ver.18.5 における旧 `chatRoomId` の実際の生成式（旧 `_` 連結データが存在する場合の `~` 形式との互換・参照扱い）。
-     3. 過去に未ログイン仮UID（`MJ...`）で送信された旧メッセージが存在する場合の表示・移行扱い。
-     4. `users/{uid}.friends` のデータ形式確認（Rules でのフレンド関係照合可否の判定用）。
+   - **残存確認事項（【Phase 0 実データ確認待ち】）**:
+     - Firebase コンソール上で実際の `users` および `chats` ドキュメントを目視確認し、想定外のフィールド構造や破損データがないことを確認する。
