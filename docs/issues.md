@@ -71,5 +71,7 @@
    - **対応方針（確定）**:
      - `participants` を辞書順昇順（`[uidA, uidB].sort()`）で統一したうえで、UIDに使用できない区切り文字 `~`（チルダ）で連結して `chatRoomId` を生成する（`"a_b~c"` と `"a~b_c"` に分離）。
      - **Lazy Migration** を採用し、チャット画面を開いた際に親ドキュメント未存在（旧形式）を判定した場合のみ、ソート済み `participants` を持つ親ドキュメントを新規作成（`create`）する。Rules 側では未存在時の `get` 許可、ソート済み `participants`（`p[0] < p[1]`）と `(p[0] + '~' + p[1]) == chatRoomId` の一致検証、双方の `profiles` 実在確認、`update`/`delete` 禁止を強制し、失敗時も旧 `messages` を非破壊で保全する。
-   - **Phase 0 実データ確認結果（完了）**:
-     - Firebase Console にて対象プロジェクト（`majong-online` / `(default)`）の Firestore を確認した結果、既存 `users` および `chats` ドキュメントは **0件** であり、想定外のフィールド構造や破損データが存在しないことが確定した。後方互換（旧認証情報移行およびチャット Lazy Migration）は安全策として設計通りに維持する。
+   - **Phase 0 実データ確認結果と後方互換方針（完了）**:
+     - **ルートコレクション（`users` / `chats`）**: Firebase Console にて対象プロジェクト（`majong-online` / `(default)`）の Firestore を確認した結果、ルートコレクション一覧に `users` および `chats` は存在せず、親ドキュメント単位で **0件** であることを確認した。
+     - **旧形式メッセージサブコレクション（`chats/{chatRoomId}/messages`）**: コンソール上で個別展開しての中身確認を行っていないため **未確認** とする（コンソール仕様上はサブコレクションのみ残存時もルートに `chats` が表示されるが、直接展開による検証は未実施のため安全側で未確認として扱う）。
+     - **後方互換設計の維持**: サブコレクション配下の旧データ残存可能性および端末 `localStorage`（`mahjong_cloud_auth_v1`）の旧認証情報残存可能性を考慮し、後方互換設計（旧認証情報移行およびチャット Lazy Migration・旧 `messages` 非破壊保全）は安全策として設計通りに維持し、Phase 0 を完了とする。
