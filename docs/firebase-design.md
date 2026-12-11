@@ -63,7 +63,7 @@
 | `mahjong_rooms/{code}/seats/{seatIdx}/events/{eventId}` | カットイン・ロビー・対局中チャット通知 | ホストまたは該当座席の人間プレイヤー | ホストが作成、対象座席プレイヤーまたはホストが削除可 | `update` 不可 |
 | `mahjong_rooms/{code}/actions/{actionId}` | 入室要求・打牌・鳴き・和了アクション | ホストのみ | ログイン済みユーザー（入室要求）または着席メンバーが作成可、ホストが削除可 | `update` 不可 |
 | `mahjong_rooms/{code}/join_replies/{targetUid}` | 入室可否・割り当て座席の応答 | 対象ユーザー (`targetUid == auth.uid`) またはホスト | ホストが作成・更新、対象ユーザーまたはホストが削除可 | `uid` キーで管理 |
-| `chats/{chatRoomId}` | フレンド1対1チャットメタ情報 | `resource == null`（未存在確認 `get` のみ）または `participants` 2名（`list`禁止） | **`create` のみ**本人含む2名・`chatRoomId` 一致・相手実在時のみ可 | **`update`・`delete` は全面禁止**（`participants` 不変） |
+| `chats/{chatRoomId}` | フレンド1対1チャットメタ情報 | `participants` に含まれる2名のみ（未存在確認用 `get` のみ許可） | **`create` のみ**認証済み本人が `participants`（2名）に含まれ、かつ相手検証・ID整合を満たす場合可 | **`update`・`delete` は全面禁止**（`participants` 不変） |
 | `chats/{chatRoomId}/messages/{msgId}` | フレンド1対1チャットメッセージ | 親 `chats/{chatRoomId}` の `participants` 2名のみ | `participants` 2名のみ作成可（`senderUid == auth.uid` 必須） | `update`・`delete` 不可 |
 | `feedbacks/{feedbackId}` | ご意見・バグ報告 | **全面禁止** | ログイン済みユーザーのみ作成可 | 閲覧・管理は Firebase コンソール専用 |
 | `auth_verifiers/{userId}` | パスコードハッシュ・試行回数管理 | **全面禁止** | **全面禁止** | Cloud Functions (Admin SDK) 専用 |
@@ -75,45 +75,37 @@
 
 ### 4.1 `seatUids`・`memberUids`・`initialSeatUids` の役割
 1. **`seatUids`（現在の着席状態・アクセス制御用／長さ4の配列）**:
-   - 各座席（インデックス `0`〜`3`）に**現在着席している人間プレイヤーのUID**を保持する。空き席およびCPU席（初期CPUおよび途中切断によりCPU代打へ切り替わった席を含む）は `null` とする。
-   - Security Rules における `seats/{seatIdx}`・`events` の閲覧権限判定に使用する。
+   - 各座席（`0`〜`3`）に**現在着席している人間プレイヤーのUID**を保持する。空き席およびCPU席（初期CPUおよび途中切断によりCPU代打へ切り替わった席を含む）は `null` とする。
+   - Security Rules における `seats/{seatIdx}`・`events` の閲覧権限判定にはこの `seatUids` を使用する。
 2. **`memberUids`（現在の参加人間UID集合）**:
-   - `seatUids` に含まれる非 `null` のUID集合と常に一致させる（ホストによる原子的更新で維持）。
+   - `seatUids` に含まれる非 `null` のUID集合と常に一致させる。
 3. **`initialSeatUids`（対局開始時の座席とUID対応・戦績集計用／長さ4の配列）**:
-   - ホストがルーム状態を `lobby` から `playing` へ遷移させる瞬間に確定し、**対局開始時点の各座席（`0`〜`3`）とUIDの対応**を保存する。
-   - 記述例：
-     ```json
-     "initialSeatUids": [
-       "UID_A",
-       "UID_B",
-       "UID_C",
-       null
-     ]
-     ```
+   - ルーム状態が `lobby` → `playing` へ遷移する瞬間に確定し、**対局開始時点の各座席（`0`〜`3`）とUIDの対応**を保存する。
+   - 記述例：`["UID_A", "UID_B", "UID_C", null]`
+   - 対局中にゲストが切断して `seatUids[idx]` が `null`（CPU代打）に変わっても、`initialSeatUids[idx]` には元のプレイヤーUIDが保持されるため、対局終了時に元の人間プレイヤーを特定して成績を記録できる。
 
-### 4.2 `initialSeatUids` の整合性検証（Security Rules 仕様）
-Firestore Security Rules において、以下の条件をすべて強制する。
+### 4.2 `initialSeatUids` の整合性と Security Rules 検証方法
+Firestore Security Rules の `mahjong_rooms/{code}` において、以下の検証を強制する。
 
-1. **`lobby` → `playing` 遷移時の完全一致保証**:
-   - `resource.data.status == 'lobby' && request.resource.data.status == 'playing'` の更新時、以下を必須条件とする：
-     - `request.resource.data.initialSeatUids == request.resource.data.seatUids`（遷移時点の `seatUids` と完全一致）
-     - `request.resource.data.initialSeatUids is list && request.resource.data.initialSeatUids.size() == 4`
-     - `request.resource.data.initialSeatUids[0] == resource.data.hostUid`（0番席はホスト本人）
-2. **UIDの重複禁止・不正UID混入防止**:
-   - `seatUids` および `initialSeatUids` の各要素 `s`（インデックス `0`〜`3`）は、`s == null` または以下のすべてを満たす有効な登録済みユーザーUIDであること：
-     - `s is string && s.matches('^[a-zA-Z0-9_-]{3,16}$')`（ID形式制約）
-     - `exists(/databases/$(database)/documents/profiles/$(s))`（存在するアカウントのUIDであること）
-   - **重複禁止**：非 `null` 要素の重複を禁止する（`(seatUids.removeAll([null])).toSet().size() == (seatUids.removeAll([null])).size()`）。
-   - `memberUids` との一致：`(request.resource.data.seatUids.removeAll([null])).toSet() == request.resource.data.memberUids.toSet()`。
-3. **対局開始後の変更不可保証**:
-   - `resource.data.status != 'lobby'`（`playing`・`finished`・`closed`）におけるすべての `update` で、`request.resource.data.initialSeatUids == resource.data.initialSeatUids` を必須とし、対局開始後の書き換え・削除・要素改変を全面禁止する。
+1. **ロビー中（`status == 'lobby'`）の制約**:
+   - `lobby` 作成時・待機中は `initialSeatUids` を `null`（または未設定）とし、対局開始前の事前設定・改ざんを防ぐ。
+2. **`lobby → playing` 遷移時の一致・妥当性検証（`allow update`）**:
+   - `resource.data.status == 'lobby' && request.resource.data.status == 'playing'` の遷移において、以下をすべて必須条件とする：
+     - **完全一致保証**: `request.resource.data.initialSeatUids == request.resource.data.seatUids`
+     - **配列構造・形式検証**: `initialSeatUids is list && initialSeatUids.size() == 4` であり、各要素 `0..3` が `null` または `is string && matches('^[a-zA-Z0-9_-]{3,16}$')` であること。
+     - **ホスト座席一致**: `initialSeatUids[0] == resource.data.hostUid`（`hostUid` 不変）。
+     - **UID重複排除（全6ペア比較）**: 長さ4配列の全ペア `(0,1), (0,2), (0,3), (1,2), (1,3), (2,3)` について、`a == null || b == null || a != b` を検証し、同一UIDの重複着席を Rules レベルで完全に禁止する。
+     - **実在ユーザー検証（不正UID排除）**: 非 `null` の各席のUIDについて `exists(/databases/$(database)/documents/profiles/$(uid))` を検証し、架空のデタラメなUID文字列の混入を防ぐ。
+     - **対局人数との整合**: `resource.data.playerCount == 3` の場合は `initialSeatUids[3] == null` であること。
+3. **対局開始後（`resource.data.status != 'lobby'`）の不変保証**:
+   - `playing` 中、`playing → finished` 遷移時、および `closed` 遷移時を含むすべての更新において、`request.resource.data.initialSeatUids == resource.data.initialSeatUids` を必須条件とし、**対局開始後はホストであっても `initialSeatUids` を一切変更できない**ことを保証する。
 
 ### 4.3 ルーム直下に公開してよいデータ・禁止データ
 - **公開許可フィールド**: `roomCode`, `status`, `hostUid`, `playerCount`, `gameMode`, `seatUids`, `memberUids`, `initialSeatUids`, `seatNames`, `seatIsHuman`, `seatProfilesJson`（公開戦績・名前のみ）, `hostHeartbeat`, `scores`, `kyotaku`, `roundResult`（終局時）, `createdAt`, `updatedAt`, `finishedAt`, `closedAt`
 - **保存禁止フィールド**: 他プレイヤーの手牌（`hands`, `myHand`, `playerHands`）、山牌（`wall`, `deck`）、裏ドラ表示牌（`uraInds`）、および個別盤面JSON（`stateJson`）。これらは必ず対象プレイヤー限定の `seats/{seatIdx}` にのみ書き込む。
 
 ### 4.4 ステータス遷移 (`status`)
-- `lobby` → `playing`（ホストのみ。`initialSeatUids` を確定保存）
+- `lobby` → `playing`（ホストのみ。この遷移時に `initialSeatUids` を `seatUids` と完全一致させて確定保存）
 - `playing` → `finished`（ホストのみ。終局確定時に `scores`・`kyotaku`・`roundResult` を同時に記録）
 - `lobby` / `playing` / `finished` → `closed`（ホストのみ）
 - **禁止**: `finished` から `playing` や `lobby` への巻き戻しは禁止。
@@ -150,49 +142,22 @@ Firestore Security Rules において、以下の条件をすべて強制する�
 
 ---
 
-## 6. フレンドチャット（`chats`）仕様と Lazy Migration（Security Rules 検証反映版）
+## 6. フレンドチャット（`chats`）仕様と Lazy Migration（確定設計）
 
 ### 6.1 採用方針：Lazy Migration（チャット画面オープン時の段階移行）
 旧形式のチャット履歴（親ドキュメント `chats/{chatRoomId}` が未存在で、配下の `chats/{chatRoomId}/messages` にのみデータが存在する状態）については、**Lazy Migration（ユーザーが該当チャットを開いたタイミングで新形式へ移行する方式）**を採用する。
 
-### 6.2 Security Rules における未存在親ドキュメント `get` 許可と正当な相手保証
-1. **親ドキュメントが存在しない場合の `get` 許可方法**:
-   - Firestore Security Rules では、存在しないドキュメントに対する単一ドキュメント読み取り（`getDoc`）時に `resource == null` と評価される（一覧取得 `list` では `resource` が未定義となるため拒否される）。
-   - したがって、以下のルールにより「未存在ドキュメントの存在確認（`getDoc`）」と「既存ドキュメントの参加者限定読み取り」を両立する：
-     ```javascript
-     match /chats/{chatRoomId} {
-       allow get: if request.auth != null
-                  && (resource == null || request.auth.uid in resource.data.participants);
-       allow list: if false;
-     ```
-2. **「自分のUIDが含まれる」だけでなく「正しい相手とのチャット」であることを保証する検証**:
-   - アカウントIDに `_` が含まれ得るため `chatRoomId` の `split('_')` は禁止するが、逆に `participants` 配列の2要素（`p0`, `p1`）を `_` で文字列連結した結果と `chatRoomId` が一致するかを検証することは安全に実行できる。
-   - `allow create` において以下のすべてを必須条件とする：
-     - `request.resource.data.participants is list && request.resource.data.participants.size() == 2`
-     - `p0 = request.resource.data.participants[0]`, `p1 = request.resource.data.participants[1]` としたとき、`p0 is string && p1 is string && p0 != p1`
-     - `request.auth.uid in request.resource.data.participants`（自分が参加者の1人であること）
-     - **`chatRoomId == p0 + '_' + p1 || chatRoomId == p1 + '_' + p0`**（ドキュメントIDと参加者ペアが1対1で対応しており、別の部屋IDに無関係な第三者を紐づけるなりすまし作成を防止）
-     - **`exists(/databases/$(database)/documents/profiles/$(p0)) && exists(/databases/$(database)/documents/profiles/$(p1))`**（相手UIDが実在するアカウントであること）
-   - ※ 【確認待ち】Ver.18.5 の仕様上、フレンド登録済みの相手のみチャット可能とする場合は、上記に加えて相手UIDが自身の `users/$(request.auth.uid).data.friends` に含まれるかの検証追加を検討する。
-3. **`participants` の不変性保証**:
-   - `allow update, delete: if false;` とし、作成後の `participants` 書き換え・削除を全面禁止する。
-
-### 6.3 移行判定・重複防止・失敗時の旧データ保全ルール
-1. **旧形式判定と重複移行防止（冪等性）**:
-   - チャット画面を開いた際、まず `getDoc(doc(db, 'chats', chatRoomId))` を実行する。
-   - **ドキュメントが存在し `participants` 配列を持つ場合**：移行済みと判定し、作成処理をスキップして `messages` 購読へ進む（重複移行防止）。
-   - **ドキュメントが存在しない（`!snap.exists()`）場合**：旧形式と判定し、`setDoc(doc(db, 'chats', chatRoomId), { participants: [myUid, targetUid], migratedAt: serverTimestamp(), createdAt: serverTimestamp() })`（`merge` なし・新規作成専用）を実行する。
-   - **同時作成時の競合処理**：2人が同時にチャットを開いて片方が先に作成完了し、もう片方に `permission-denied`（既存在ドキュメントへの `create` 拒否）が返った場合は、失敗とせず再度 `getDoc` で作成済み親ドキュメントを取得して正常続行する。
-2. **移行失敗時の旧データ保全（非破壊保証）**:
-   - 親ドキュメントの `create` のみを実行し、配下の既存サブコレクション `chats/{chatRoomId}/messages` に対する削除・上書き・移動は一切行わない。
-   - 通信エラーや権限エラーで親ドキュメント作成に失敗した場合は、`messages` の購読を開始せずエラー表示と再試行ボタンを提示する。既存履歴は Firestore 上にそのまま保全され、次回オープン時に再試行される。
-
-### 6.4 旧 `messages` ドキュメント構造と新仕様の比較（【実コード・実データ確認待ち】）
-旧 `chats/{chatRoomId}/messages/{msgId}` の実フィールド構造は**実コード・実DB未確認のため推測せず確認待ち**とし、実コード確認後に以下の比較表を埋めて Rules と描画処理を確定する。
-
-| 項目 | 新仕様の想定フィールド・型 | Ver.18.5 旧 `messages` の実構造 | 互換性・移行時の対応方針 |
-|---|---|---|---|
-| **送信者UID** | `senderUid`（`string`、`request.auth.uid` と一致必須） | **【確認待ち】**（`senderUid` / `uid` / `from` 等の実キー名未確認） | 旧データと新データでキー名が異なる場合、読み取り描画側は両方のキー名に対応（フォールバック）し、新規作成時は新仕様キーに統一する |
-| **メッセージ本文** | `text`（`string`、1文字以上〜上限文字数以内） | **【確認待ち】**（`text` / `message` / `body` 等の実キー名未確認） | 同上（旧データ破壊・書き換えは行わず描画側で吸収） |
-| **送信日時** | `createdAt`（`timestamp`、`serverTimestamp()`） | **【確認待ち】**（Firestore `Timestamp` / Unixミリ秒数値 / ISO文字列のいずれか未確認） | 並び替え・時刻表示時に型に応じて安全に変換表示する |
-| **その他メタ情報** | 送信者表示名など（必要に応じて定義） | **【確認待ち】**（`senderName` 等の有無未確認） | 実コード確認後に Rules の許可フィールド一覧へ反映する |
+### 6.2 Security Rules 検証と「正しい相手とのチャット」保証設計
+1. **未存在ドキュメントへの `get` 許可可否（Firestore Security Rules 仕様）**:
+   - Firestore Security Rules では、単一ドキュメントに対する `getDoc()` 呼び出し時に対象ドキュメントが存在しない場合、`resource == null` として評価される（`list` クエリでは許可されない）。
+   - したがって、`chats/{chatRoomId}` に以下のルールを設定することで、**未存在ドキュメントへの存在確認 `getDoc` は許可しつつ、既に存在する他人のチャット部屋への `getDoc` は `resource != null` かつ非参加者となるため確実に拒否**できる。
+   ```javascript
+   match /chats/{chatRoomId} {
+     allow get: if request.auth != null && (
+       resource == null ||
+       request.auth.uid in resource.data.participants
+     );
+     allow list: if false;
+     allow create: if isValidChatCreate(chatRoomId);
+     allow update, delete: if false;
+   }
