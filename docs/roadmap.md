@@ -1,90 +1,64 @@
-# 今後の開発優先順位・ロードマップ
+# 今後の開発優先順位・ロードマップ（Ver.18.5 移行版）
 
 ## 1. 開発の基本方針
-- **作業ブランチの徹底**: すべての調査・修正・テストは `作業用` ブランチで行い、本番用 `main` ブランチはオーナーの最終承認後にのみ反映する。
-- **既存機能の維持**: 三人麻雀・四人麻雀・CPU対戦・オンライン対戦・フレンド・チャット・戦績管理・ご意見箱の既存機能を壊さないことを最優先とする（仕様上削除・変更が必要な箇所は事前に理由を明示する）。
-- **段階的な最小変更**: 約5,500行の `index.html` を一度に全面書き換えせず、フェーズごとに小さく変更・動作確認を積み重ねる。
+- **作業ブランチの徹底**: すべての実装・検証は `作業用` ブランチで行い、本番用 `main` ブランチはテスト完了・オーナー承認後にのみ反映する。
+- **現行Ver.18.5構造の尊重**: 既存の Firestore 中継方式（`mahjong_rooms/{roomCode}/seats/{seatIdx}`）・`hostHeartbeat`・4桁部屋コード・CPU代打・カットイン演出を維持し、不要な全面書き換え（`player_secrets` への再設計等）は行わない。
+- **検証優先のデプロイ**: Firebase Emulator 上で Security Rules および Cloud Functions の自動テストをすべてパスさせてから本番環境へ反映する。
 
 ---
 
 ## 2. フェーズ別 開発優先順位
 
-### Phase 1：【最優先】バックエンド基盤の検証と配置
-フロントエンド（`index.html`）を改修する前に、データ保護の土台となるルールとサーバー処理を確定させる。
-- **対象ファイル**: `firestore.rules`, `firestore.rules.test.js`, `functions/index.js`, `functions/test/recordOnlineMatchStats.test.js`, `firebase.json`
+### Phase 1：【最優先】認証基盤・Firestore Rules・Cloud Functions v2 の構築と Emulator 検証
+フロントエンド改修と並行して安全に切り替えられるよう、バックエンド基盤と既存アカウント移行処理を先に構築・検証する。
+- **前提確認**: Firebase Blaze プランの有効化と予算アラート設定（Cloud Functions v2 利用のため）。
+- **対象ファイル**: `firestore.rules`, `firestore.rules.test.js`, `functions/index.js`, `functions/test/*.test.js`, `firebase.json`
 - **作業内容**:
-  1. リポジトリ（`作業用` ブランチ）へ `firestore.rules`・`functions/`・自動テスト一式を配置する。
-  2. ローカル環境の Firebase Emulator で `firestore.rules.test.js` と `recordOnlineMatchStats.test.js` を実行し、全件パスを確認する。
-  3. Firebase プロジェクトの Blaze プランおよび予算アラートを確認したうえで、本番環境へ `firestore:rules` と `functions` をデプロイする。
-- **完了条件**: Emulator 上の自動テストがすべて成功し、本番環境に最新ルールと `recordOnlineMatchStats` が反映されていること。
+  1. **認証・Custom Token 発行 Functions (`authenticateWithPasscode`) の実装**:
+     - ID・パスコード検証、ハッシュ化保存（`auth_verifiers/{uid}`）、レート制限・アカウント存在推測防止を実装する。
+     - 既存アカウントの初回ログイン時移行（平文 `passCode` 削除 ＋ `users/{uid}.stats` の `legacyStats` 退避）を実装する。
+  2. **Firestore Security Rules (`firestore.rules`) の実装**:
+     - `seats/{seatIdx}`・`events`・`join_replies` の座席本人限定アクセス制御（`seatUids` / `memberUids` 整合性検証）。
+     - `users/{uid}`（`legacyStats` 保護・`localStats` 本人更新）と `profiles/{uid}`（`stats` クライアント書込禁止）の分離。
+     - `chats/{chatRoomId}` の `participants` 検証と `feedbacks` の投稿専用化（読み取り全面禁止）。
+  3. **オンライン戦績集計 Functions (`recordOnlineMatchStats`) の実装**:
+     - `mahjong_rooms/{roomCode}` の `playing` → `finished` 遷移をトリガーに、人間2名以上の対局のみ集計（人間1名＋CPUのみは除外）。
+     - トビ終了（マイナス点）許容および点数保存則（4麻 `100000`点 / 3麻 `105000`点、`sum(scores) + kyotaku`）の検証、二重集計防止ロックを実装。
+  4. **Firebase Emulator での自動テスト実行**:
+     - Rules テスト・Functions テスト（認証移行・正常集計・トビ終了・CPUのみ除外・不正アクセス拒否）を全件パスさせる。
+- **完了条件**: Emulator 上の自動テストがすべて成功し、仕様上の不備がないこと。
 
 ---
 
-### Phase 2：【優先度：高】`index.html` の新セキュリティ仕様への適合
-新しい `firestore.rules` の下で既存機能がエラーなく動作し、かつ通信上の秘密情報漏洩を防ぐための必須改修。
+### Phase 2：【優先度：高】`index.html`（Ver.18.5）の新認証・新ルール適合改修
+Emulator 検証済みのルール・Functions に合わせて `index.html` を最小差分で改修する。
 - **対象ファイル**: `index.html`
 - **作業内容**:
-  1. **戦績データの分離対応**:
-     - CPU戦の戦績保存・読み込み・リセット先を `users/{uid}.localStats` に統一する。
-     - オンライン戦績は `profiles/{uid}.stats` の読み取り専用とし、クライアントからの直接書き込み・リセット処理を削除する。
-  2. **手牌・山牌の完全分離**:
-     - `publicBoard` から `playerHands`, `wall`, `uraInds` などの非公開データを除外する。
-     - 各プレイヤーの手牌・ツモ牌は `mahjong_rooms/{roomId}/player_secrets/{uid}` へ分離して読み書きする。
-  3. **終局処理の整合性確保**:
-     - 対局終了時に `publicBoard.phase = 'finished'`、`roundResult` の必須項目設定、および点棒総和（4麻：`100,000`点、3麻：`105,000`点、供託含む）の一致を保証したうえで `status = 'finished'` へ更新する。
-  4. **ロビー更新処理の共通化**:
-     - ゲストの着席・離席・準備完了時に `seats`・`seatNames`・`ready`・`memberUids` を常に同時整合させて更新する。
-  5. **不要・禁止フィールドの削除**:
-     - `users/{uid}` への平文 `passCode` 保存処理があれば削除する。
-     - `feedbacks` の一般ユーザー向け「報告一覧を見る」UI・読み取り処理を削除する（投稿専用化）。
-- **完了条件**: CPU戦・オンライン戦・フレンドチャット・戦績表示・ご意見投稿がすべて新ルール下でエラーなく動作すること。
+  1. **ログイン・認証処理の切り替え**:
+     - `loginOrRegisterCloudAccount()` および自動復元処理を Cloud Functions 呼び出し ＋ `signInWithCustomToken()` へ変更し、平文 `passCode` の保存・送信を削除する。
+  2. **戦績表示・保存の分離対応**:
+     - CPU戦（`solo`）の保存・リセット先を `users/{uid}.localStats` に変更する。
+     - オンライン戦績は `profiles/{uid}.stats` から読み取って表示し、戦績画面で旧戦績（`legacyStats`）も閲覧できるようにする。
+  3. **オンラインルームの `seatUids` / `memberUids` 対応と終局遷移**:
+     - `createNetRoom()`・入室処理・離席/CPU代打処理で `hostUid`・`seatUids`・`memberUids` を常に原子的に同期する。
+     - `showFinalStandings()` 実行時に `status: 'finished'` と最終スコア・供託をルームドキュメントへ書き込み、全人間プレイヤーの戦績集計を発火させる。
+  4. **チャット親ドキュメント補完とフィードバック一覧削除**:
+     - `openFriendChat()` で `chats/{chatRoomId}` の親ドキュメント（`participants: [myUid, targetUid]`）を安全に作成・補完する。
+     - `toggleFeedbackAdminView()`・`loadFeedbackListFromCloud()` および「📋 報告一覧を見る」ボタンを削除する。
+- **完了条件**: Emulator 環境に接続した `index.html` で、新規登録・既存アカウント移行・CPU戦・オンライン戦・フレンドチャット・ご意見投稿がすべて正常動作すること。
 
 ---
 
-### Phase 3：【優先度：中】オンライン対戦の安定性・同期精度向上
-実運用時に発生しやすい通信切断や同期ズレによる進行不能を防ぐ。
-- **対象ファイル**: `index.html`
+### Phase 3：【優先度：中】結合テスト・本番環境への段階デプロイ
 - **作業内容**:
-  1. `hostHeartbeat` の定期更新を実装し、ホスト切断・タイムアウト時の案内表示と部屋クローズ導線を整備する。
-  2. PeerJS と Firestore の役割分担を整理し、アクション受信（`actions` サブコレクション）の重複処理・順序逆転を防ぐ。
-  3. 対局中のゲスト切断時に CPU 代打（`CPU_1`〜`CPU_3`）へ安全に切り替える処理を確認・強化する。
-- **完了条件**: 対局中のリロード・一時切断・CPU代打切り替え後も終局まで正常に進行できること。
+  1. Netlify（`作業用` ブランチ）および承認済みドメイン設定を確認する。
+  2. Firebase 本番環境へ `firestore.rules` と Cloud Functions v2 をデプロイする。
+  3. 実機（iPad / スマホ複数台）で既存アカウント移行・オンライン対局終局・戦績加算・チャットを確認する。
+  4. 問題がないことを確認後、`作業用` ブランチを `main` ブランチへマージする。
+- **完了条件**: 本番環境で既存ユーザーのデータを損なうことなく新セキュリティ仕様が稼働していること。
 
 ---
 
-### Phase 4：【優先度：中〜低】iPad・スマホ操作性と UI/UX の改善
-主要利用端末（iPad Safari / スマートフォン）での快適さを高める。
-- **対象ファイル**: `index.html`
-- **作業内容**:
-  1. 鳴きボタン・リーチボタン・打牌タップ領域・チャット欄のレイアウト干渉を解消する。
-  2. 局終了時の結果モーダル表示（役一覧・翻符・点数移動・カットイン演出）の視認性を調整する。
-  3. 三人麻雀（北抜き・点数計算）と四人麻雀のエッジケース（ダブロン・流局聴牌など）の動作確認を行う。
-- **完了条件**: iPad 横画面・縦画面およびスマホ画面で誤タップや表示崩れなく1半荘を完走できること。
-
----
-
-### Phase 5：【将来拡張】セキュリティ高度化と新機能検討
-- **サーバー側結果確定の強化**: 必要に応じて、参加者全員の終局結果ハッシュ承認制や権威サーバー方式への移行を検討する。
-- **ゲーム機能の拡充**: 観戦モード、対局ログ（牌譜）保存、フレンド招待通知の改善などを検討する。
-
----
-
-## 3. AI連携・開発運用ルール
-
-複数の AI（ChatGPT / Gemini / GitHub Copilot）を併用する際は、以下の役割分担とルールを徹底する。
-
-1. **役割分担の目安**
-   - **コード生成・リポジトリ調査（ChatGPT / Copilot）**: GitHub 上の資料・コードを参照し、具体的な差分コード案を作成する。
-   - **設計レビュー・セキュリティ監査（Gemini）**: 生成されたコードやルール変更案に対し、セキュリティ抜け・データ不整合・副作用がないか検証する。
-2. **コード変更時の必須ルール**
-   - 修正を依頼する際は、必ず事前に `docs/firebase-design.md` と `docs/issues.md` を前提として共有する。
-   - `index.html` を変更する場合は、対象箇所の前後文脈を含めてピンポイントで修正し、関係ない機能（CSS・音声・計算ロジック）を勝手に省略・削除しない。
-
----
-
-## 4. 本番（`main` ブランチ）反映前のチェックリスト
-- [ ] `firestore.rules` と `functions/index.js` が本番環境にデプロイ済みである
-- [ ] CPU戦（3麻・4麻）の対局開始〜終局〜ローカル戦績保存・リセットが正常に動く
-- [ ] オンライン戦（3麻・4麻・CPU補完あり）のロビー作成〜対局〜終局〜オンライン戦績加算が正常に動く
-- [ ] 対戦相手の手牌や山牌が `publicBoard` や画面コンソールから覗き見できない
-- [ ] フレンド検索・フレンドチャット・部屋招待・ご意見箱投稿が正常に動く
+### Phase 4：【優先度：低〜中】UI/UX 改善と将来的なセキュリティ高度化
+- **UI/UX 調整**: iPad・スマホ画面での鳴きボタン・チャット・結果モーダルの視認性微調整。
+- **将来課題（セキュリティ強化）**: ホスト端末信頼モデルの改善（参加者全員の終局合意ハッシュ検証やサーバー側進行検証の検討）。
