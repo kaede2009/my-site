@@ -38,14 +38,22 @@
    - トランザクション確定後の通信切断等でクライアントがトークンを受け取れなかった場合は、「ログイン」フォームから同じID・合言葉を入力することで作成済みの `auth_verifiers/{userId}` による検証が通り、Custom Token が発行される。
 
 ### 2.4 ログインおよび既存アカウント移行フロー（`loginAccount`）
-1. クライアントが「ログイン」フォームから `userId` と合言葉を Cloud Functions へ送信する。
-2. サーバー側で `auth_verifiers/{userId}` を確認する：
-   - **既に `auth_verifiers/{userId}` が存在する場合（通常ログイン）**：ソルト付きハッシュを検証する。
-   - **`auth_verifiers/{userId}` が未存在で、旧 `users/{userId}` が存在する場合（既存アカウント移行）**：旧 `users/{userId}.passCode` と照合する。一致した場合のみ、`auth_verifiers/{userId}` を新規作成し、旧 `users/{userId}.stats` を `users/{userId}.legacyStats` へ退避したうえで、平文 `passCode` と旧 `stats` フィールドを削除する。
-3. 検証成功時、`admin.auth().createCustomToken(userId)` を発行し、クライアントで `signInWithCustomToken(token)` を実行する。
+1. **旧 `localStorage` 認証情報の扱い（Ver.18.5 移行仕様）**:
+   - Ver.18.5 ではブラウザの `localStorage` キー `mahjong_cloud_auth_v1`（`CLOUD_AUTH_KEY`）に `{ userId, passCode }` が平文（JSON）で保存されている。
+   - Firebase Auth 移行後の初回ログイン・既存アカウント移行時には、端末内に残存する `mahjong_cloud_auth_v1` の `{ userId, passCode }` を移行用認証情報として利用（自動入力または移行リクエスト送信に利用）する。
+   - **旧データの削除タイミングと保持保証**:
+     - `mahjong_cloud_auth_v1` は、**サーバー側での認証・アカウント移行処理および `signInWithCustomToken(token)` がすべて成功した後にのみ** `localStorage.removeItem('mahjong_cloud_auth_v1')` で削除する。
+     - ネットワーク障害・パスコード不一致・サーバーエラー等により**移行が成功する前は、旧 `localStorage` データを絶対に削除してはならない**。
+     - 移行完了後、および新規登録・通常ログイン以降は、`localStorage` を含むクライアントストレージへ平文 `passCode` を一切保存しない。
+2. **サーバー側検証・移行処理（`loginAccount`）**:
+   - クライアントから送信された `userId` と合言葉について、サーバー側で `auth_verifiers/{userId}` を確認する：
+     - **既に `auth_verifiers/{userId}` が存在する場合（通常ログイン）**：ソルト付きハッシュを検証する。
+     - **`auth_verifiers/{userId}` が未存在で、旧 `users/{userId}` が存在する場合（既存アカウント移行）**：旧 `users/{userId}.passCode` と照合する。一致した場合のみ、`auth_verifiers/{userId}` を新規作成し、旧 `users/{userId}.stats` を `users/{userId}.legacyStats` へ退避したうえで、Firestore 上の平文 `passCode` と旧 `stats` フィールドを削除する。
+   - 検証成功時、`admin.auth().createCustomToken(userId)` を発行し、クライアントで `signInWithCustomToken(token)` を実行する。
 
 ### 2.5 認証セキュリティ要件
 - **ハッシュ化保存**: パスコードはサーバー側でソルト付きハッシュ化し、クライアントからアクセス不可の `auth_verifiers/{userId}` に保存する。
+- **平文保存の禁止**: 移行完了後の Firestore（`users/{userId}`）およびクライアント側ストレージ（`localStorage` 等）のいずれにも平文 `passCode` を保存しない。
 - **試行回数制限・レート制限**: `auth_verifiers/{userId}` の連続失敗回数ロックアウトおよび IP / App Check 単位のレート制限を適用する。
 - **アカウント列挙防止**: ログイン失敗時はID未存在・パスコード不一致を区別しない共通エラーメッセージと均一応答時間を返す。新規登録時のID重複エラー悪用に対してもレート制限と App Check を必須とする。
 - **不正利用防止**: App Check 連携により、正規アプリ以外からの Custom Token 発行リクエストを遮断する。
@@ -65,7 +73,7 @@
 | `mahjong_rooms/{code}/join_replies/{targetUid}` | 入室可否・割り当て座席の応答 | 対象ユーザー (`targetUid == auth.uid`) またはホスト | ホストが作成・更新、対象ユーザーまたはホストが削除可 | `uid` キーで管理 |
 | `chats/{chatRoomId}` | フレンド1対1チャットメタ情報 | `participants` に含まれる2名のみ（未存在確認用 `get` のみ許可） | **`create` のみ**認証済み本人がソート済み `participants`（2名）に含まれ、`~` 連結IDが一致する場合可 | **`update`・`delete` は全面禁止**（`participants` 不変） |
 | `chats/{chatRoomId}/messages/{msgId}` | フレンド1対1チャットメッセージ | 親 `chats/{chatRoomId}` の `participants` 2名のみ | `participants` 2名のみ作成可（`senderUid == auth.uid` 必須） | `update`・`delete` 不可 |
-| `feedbacks/{feedbackId}` | ご意見・バグ報告 | **全面禁止** | ログイン済みユーザーのみ作成可 | 閲覧・管理は Firebase コンソール専用 |
+| `feedbacks/{feedbackId}` | ご意見・バグ報告 | **全面禁止** | ログイン済みユーザーのみ作成可 | 閲覧・管理は Firebase コンソール専用（クライアント側の管理一覧取得処理は廃止） |
 | `auth_verifiers/{userId}` | パスコードハッシュ・試行回数管理 | **全面禁止** | **全面禁止** | Cloud Functions (Admin SDK) 専用 |
 | `match_results/{code}` | オンライン戦績の二重集計防止ロック | **全面禁止** | **全面禁止** | Cloud Functions (Admin SDK) 専用 |
 
@@ -114,28 +122,35 @@ Firestore Security Rules の `mahjong_rooms/{code}` において、以下の検�
 
 ## 5. 戦績データの3層分離と集計仕様
 
-### 5.1 戦績データ構造
+### 5.1 戦績データ構造と Ver.18.5 課題の解消
 | 保存先 | 対象データ | 更新主体 | 保持項目 |
 |---|---|---|---|
 | `users/{uid}.legacyStats` | 移行前の旧 `users/{uid}.stats`（CPU・オンライン混在アーカイブ） | 初回移行処理のみ（以降は変更・削除不可） | `matches`, `ranks`, `highScore`, `yakumanLog`, `bestHand` |
 | `users/{uid}.localStats` | 今後のソロプレイ（CPU戦）戦績 | 本人クライアント | `matches`, `ranks`, `highScore`, `yakumanCount`, `yakumanLog`, `bestHand`, `updatedAt` |
 | `profiles/{uid}.stats` | 今後のオンライン対局戦績（ホスト・ゲスト共通） | **Cloud Functions 専用**（クライアント更新禁止） | `gamesPlayed`, `firstPlaceCount`, `totalScore`, `ranks`, `highScore`, `updatedAt` |
 
-### 5.2 `kyotaku` の単位と点数保存則（初期持ち点設定は【未確定】）
+- **Ver.18.5 におけるゲスト側終局戦績の保存漏れと解決方針**:
+  - Ver.18.5 の `showFinalStandings()` では `recordMatchStanding(myRank, scores[0])` がホスト端末（座席 `0`）でのみ実行され、ゲスト端末へは表示用の `modalData` のみが送信されるため、ゲスト側（`mySeat > 0`）の通算対局数・順位内訳・最高持ち点が記録されない不具合がある。
+  - Phase 1 ではクライアント側でのオンライン戦績更新を廃止し、対局終了時に Cloud Functions（`recordOnlineMatchStats`）が `initialSeatUids` を参照して**参加した全人間プレイヤー（ホストおよび全ゲスト席）の戦績をサーバー側で一括集計・更新**することでこの問題を根本解決する。
+
+### 5.2 `kyotaku` の単位と点数保存則（確定仕様）
 - **Ver.18.5 実装確認済みの `kyotaku` 仕様**:
   - `kyotaku` は供託本数ではなく、**「供託点数そのもの（1000点単位の整数）」**として保持・精算される（リーチ時に `scores[seat] -= 1000; kyotaku += 1000;`、和了時に `scores[winner] += totalPts + kyotaku;`）。
   - データ形式：`0` 以上の整数（`kyotaku % 1000 === 0`）。
-- **点数保存則の検証設計（初期持ち点オプション【未確定】への配慮）**:
+- **点数保存則の検証仕様（Phase 0 コード調査確定）**:
+  - Ver.18.5 の全コード（`startSoloMatch` / `startNetMatchAsHost` 等）を確認した結果、初期持ち点を変更するオプションは存在せず、**四麻 25,000点・三麻 35,000点の完全固定値**であることが確定した。
   - `scores` の各要素は有限整数とし、**トビ終了によるマイナス点（箱下）を許容**する（範囲: `[-500000, 500000]`）。
-  - 現時点では固定値（四麻 `100000`・三麻 `105000`）のみをハードコードする前提にはせず、ルーム作成時に初期持ち点を変更できる選択肢があるかを実コードで確認する。
-  - 初期持ち点設定が存在する場合は、ルーム保存値（例：`initialScore`）から総和基準値（`initialScore * playerCount`）を動的に算出し、`sum(scores) + kyotaku === expectedTotalScore` で検証する設計とする（オプションが存在しない場合のみ標準値：四麻 `100000` / 三麻 `105000` を基準とする）。
+  - 端数処理はすべて `Math.ceil(x / 100) * 100` で統一されており、ダブロン・トリプルロン・パオ（責任払い）を含め総点数は常に厳密に保存される。
+  - Cloud Functions では以下の固定不変条件で検証する：
+    - **四人麻雀（`playerCount === 4`）**: `scores[0] + scores[1] + scores[2] + scores[3] + kyotaku === 100000`
+    - **三人麻雀（`playerCount === 3`）**: `scores[0] + scores[1] + scores[2] + kyotaku === 105000`
 
 ### 5.3 Cloud Functions (`recordOnlineMatchStats`) 集計ルール
 - **トリガー**: `mahjong_rooms/{code}` の `onDocumentUpdated`（`before.status === 'playing'` かつ `after.status === 'finished'`）
 - **集計対象および途中切断プレイヤーの扱い（確定仕様）**:
   - `initialSeatUids` に含まれる非 `null` の人間プレイヤー数を確認する。
   - **人間1名＋CPUのみ**（非 `null` 要素数が `1` 以下）の場合：オンライン戦績の集計対象外とし、`match_results/{code}` にスキップ記録を残して終了する。
-  - **人間2名以上**（非 `null` 要素数が `2` 以上）の場合：集計対象とする。
+  - **人間2名以上**（非 `null` 要素数が `2` 以上）の場合：集計対象とし、`initialSeatUids` に含まれる**全人間プレイヤー（ホストおよび全ゲスト席）**の `profiles/{uid}.stats` をトランザクション内で一括更新する。
   - **途中切断時の成績記録**：対局中にゲストが切断して `seatUids[idx]` が `null`（CPU代打）へ切り替わった場合でも、`initialSeatUids[idx]` に記録された元の人間プレイヤーのUIDを参照し、該当座席（`idx`）の最終点数（`scores[idx]`）と順位を `profiles/{uid}.stats` に記録する。
   - `match_results/{code}` をトランザクション内で確認・作成し、二重集計を防止する。
 - **既知の将来課題**: ホスト権威モデルにおける虚偽スコア送信防止は Phase 5 の将来課題として残す。
@@ -184,29 +199,3 @@ match /chats/{chatRoomId} {
   allow create: if isValidChatCreate(chatRoomId);
   allow update, delete: if false;
 }
-```
-
-2. **「正しい相手とのチャット」およびID整合性の保証ポイント**:
-   - **ソート順強制（`p[0] < p[1]`）**：`participants` 配列自体を辞書順昇順に固定することで、クライアントごとの順序揺れや重複ドキュメント作成を防ぐ。
-   - **`~` 連結による逆方向一致検証（`(p[0] + '~' + p[1]) == chatRoomId`）**：UID分割を行わず、`participants` の2要素を `~` で連結した文字列とパスパラメータ `chatRoomId` の完全一致を検証する（`"a_b~c"` と `"a~b_c"` を厳密に区別）。
-   - **相手ユーザーの実在確認**：双方の `profiles/{uid}` が実在することを `exists()` で検証する。
-   - **フレンド関係照合（実装前確認事項）**：`users/{request.auth.uid}.friends` の実データ形式を確認したうえで、可能であれば「相手UIDが自分のフレンドリストに含まれていること」も `isValidChatCreate` に追加する。
-
-### 6.3 移行判定・重複防止・失敗時の旧データ保全
-1. **旧形式判定と重複移行防止**:
-   - チャット画面を開いた際、ソート済み `participants = [myUid, targetUid].sort()` および `chatRoomId = participants[0] + '~' + participants[1]` を生成し、`getDoc(doc(db, 'chats', chatRoomId))` で親ドキュメントの存在を確認する。
-   - 既に `participants` 付きの親ドキュメントが存在する場合は「移行済み（新形式）」と判定し、作成処理をスキップしてメッセージ購読へ進む。
-   - 親ドキュメントが存在しない場合のみ「旧形式（未移行）」と判定し、`setDoc(doc(db, 'chats', chatRoomId), { participants: participants, migratedAt: serverTimestamp(), createdAt: serverTimestamp() })`（`merge` なし・新規作成専用）を実行する。
-2. **同時作成時の競合処理**:
-   - 2人が同時にチャットを開いて片方が先に作成完了した場合、もう片方の `setDoc` は `allow update: if false` により `permission-denied` となる。クライアントはこれを捕捉して再度 `getDoc` を実行し、相手が作成した親ドキュメントを取得して正常続行する。
-3. **移行失敗時の旧データ保全（非破壊保証）**:
-   - 移行処理は親ドキュメント `chats/{chatRoomId}` の新規作成（`create`）のみを行い、配下の既存 `chats/{chatRoomId}/messages` に対する削除・上書き・移動は一切行わない。
-   - ネットワーク障害等で親ドキュメント作成に失敗しても**旧履歴は一切失われず保持**され、画面には再試行案内を表示する。
-
-### 6.4 `messages` サブコレクションおよび旧 `chatRoomId` の確認前提（【確認待ち】）
-- **実コード・実データ確認待ち項目**:
-  1. Ver.18.5 の `chats/{chatRoomId}/messages/{msgId}` に保存されている実際のフィールド名（送信者UID・送信者表示名・本文・タイムスタンプのキー名と型）。
-  2. Ver.18.5 における旧 `chatRoomId` の実際の生成式（旧実装で `_` 連結の `chatRoomId` 配下に保存された過去履歴が存在する場合、新しい `~` 連結ルームへどう引き継ぐか／参照するかの方針）。
-  3. 過去に未ログイン仮UID（`MJ...`）で送信された旧メッセージが混在している場合の表示・移行扱い。
-- **反映方針**:
-  - 上記を Phase 0 で確認したうえで、新 Rules 適用後の過去メッセージ互換性と新規メッセージ作成（`create`）時の必須フィールド・`senderUid == request.auth.uid` 検証仕様を確定する。
