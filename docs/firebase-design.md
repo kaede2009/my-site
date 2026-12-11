@@ -63,7 +63,7 @@
 | `mahjong_rooms/{code}/seats/{seatIdx}/events/{eventId}` | カットイン・ロビー・対局中チャット通知 | ホストまたは該当座席の人間プレイヤー | ホストが作成、対象座席プレイヤーまたはホストが削除可 | `update` 不可 |
 | `mahjong_rooms/{code}/actions/{actionId}` | 入室要求・打牌・鳴き・和了アクション | ホストのみ | ログイン済みユーザー（入室要求）または着席メンバーが作成可、ホストが削除可 | `update` 不可 |
 | `mahjong_rooms/{code}/join_replies/{targetUid}` | 入室可否・割り当て座席の応答 | 対象ユーザー (`targetUid == auth.uid`) またはホスト | ホストが作成・更新、対象ユーザーまたはホストが削除可 | `uid` キーで管理 |
-| `chats/{chatRoomId}` | フレンド1対1チャットメタ情報 | `participants` に含まれる2名のみ（未存在確認用 `get` のみ許可） | **`create` のみ**認証済み本人が `participants`（2名）に含まれる場合可 | **`update`・`delete` は全面禁止**（`participants` 不変） |
+| `chats/{chatRoomId}` | フレンド1対1チャットメタ情報 | `participants` に含まれる2名のみ（未存在確認用 `get` のみ許可） | **`create` のみ**認証済み本人が `participants`（2名）に含まれ、かつ相手検証・ID整合を満たす場合可 | **`update`・`delete` は全面禁止**（`participants` 不変） |
 | `chats/{chatRoomId}/messages/{msgId}` | フレンド1対1チャットメッセージ | 親 `chats/{chatRoomId}` の `participants` 2名のみ | `participants` 2名のみ作成可（`senderUid == auth.uid` 必須） | `update`・`delete` 不可 |
 | `feedbacks/{feedbackId}` | ご意見・バグ報告 | **全面禁止** | ログイン済みユーザーのみ作成可 | 閲覧・管理は Firebase コンソール専用 |
 | `auth_verifiers/{userId}` | パスコードハッシュ・試行回数管理 | **全面禁止** | **全面禁止** | Cloud Functions (Admin SDK) 専用 |
@@ -71,38 +71,41 @@
 
 ---
 
-## 4. オンライン対局（`mahjong_rooms`）の座席管理と公開範囲
+## 4. オンライン対局（`mahjong_rooms`）の座席管理と整合性検証
 
-### 4.1 `seatUids`・`memberUids`・`initialSeatUids` の役割と整合性ルール
-ルームドキュメント直下に以下の座席管理フィールドを保持する。
-
+### 4.1 `seatUids`・`memberUids`・`initialSeatUids` の役割
 1. **`seatUids`（現在の着席状態・アクセス制御用／長さ4の配列）**:
-   - 各座席（インデックス `0`〜`3`）に**現在着席している人間プレイヤーのUID**を保持する。空き席およびCPU席（初期CPUおよび途中切断によりCPU代打へ切り替わった席を含む）は `null` とする。
-   - `seatUids[0]` は常に `hostUid` と一致させる。
-   - 同一UIDの重複着席を禁止する。
-   - Security Rules における `seats/{seatIdx}`・`events` の閲覧権限判定にはこの `seatUids` を使用する（切断してCPU代打に切り替わった座席のリアルタイム盤面は以降のアクセス対象から外れる）。
+   - 各座席（`0`〜`3`）に**現在着席している人間プレイヤーのUID**を保持する。空き席およびCPU席（初期CPUおよび途中切断によりCPU代打へ切り替わった席を含む）は `null` とする。
+   - Security Rules における `seats/{seatIdx}`・`events` の閲覧権限判定にはこの `seatUids` を使用する。
 2. **`memberUids`（現在の参加人間UID集合）**:
-   - `seatUids` に含まれる非 `null` のUID集合と常に一致させる（ホストによる原子的更新で維持）。
+   - `seatUids` に含まれる非 `null` のUID集合と常に一致させる。
 3. **`initialSeatUids`（対局開始時の座席とUID対応・戦績集計用／長さ4の配列）**:
-   - ホストがルーム状態を `lobby` から `playing` へ遷移させる瞬間に確定し、**対局開始時点の各座席（`0`〜`3`）とUIDの対応**を保存する。
-   - 記述例：
-     ```json
-     "initialSeatUids": [
-       "UID_A",
-       "UID_B",
-       "UID_C",
-       null
-     ]
-     ```
-   - **対局中は一切変更しない**（`playing` 状態への遷移時に設定された後、Security Rules で `initialSeatUids` の書き換えを禁止する）。
+   - ルーム状態が `lobby` → `playing` へ遷移する瞬間に確定し、**対局開始時点の各座席（`0`〜`3`）とUIDの対応**を保存する。
+   - 記述例：`["UID_A", "UID_B", "UID_C", null]`
    - 対局中にゲストが切断して `seatUids[idx]` が `null`（CPU代打）に変わっても、`initialSeatUids[idx]` には元のプレイヤーUIDが保持されるため、対局終了時に元の人間プレイヤーを特定して成績を記録できる。
 
-### 4.2 ルーム直下に公開してよいデータ・禁止データ
+### 4.2 `initialSeatUids` の整合性と Security Rules 検証方法
+Firestore Security Rules の `mahjong_rooms/{code}` において、以下の検証を強制する。
+
+1. **ロビー中（`status == 'lobby'`）の制約**:
+   - `lobby` 作成時・待機中は `initialSeatUids` を `null`（または未設定）とし、対局開始前の事前設定・改ざんを防ぐ。
+2. **`lobby → playing` 遷移時の一致・妥当性検証（`allow update`）**:
+   - `resource.data.status == 'lobby' && request.resource.data.status == 'playing'` の遷移において、以下をすべて必須条件とする：
+     - **完全一致保証**: `request.resource.data.initialSeatUids == request.resource.data.seatUids`
+     - **配列構造・形式検証**: `initialSeatUids is list && initialSeatUids.size() == 4` であり、各要素 `0..3` が `null` または `is string && matches('^[a-zA-Z0-9_-]{3,16}$')` であること。
+     - **ホスト座席一致**: `initialSeatUids[0] == resource.data.hostUid`（`hostUid` 不変）。
+     - **UID重複排除（全6ペア比較）**: 長さ4配列の全ペア `(0,1), (0,2), (0,3), (1,2), (1,3), (2,3)` について、`a == null || b == null || a != b` を検証し、同一UIDの重複着席を Rules レベルで完全に禁止する。
+     - **実在ユーザー検証（不正UID排除）**: 非 `null` の各席のUIDについて `exists(/databases/$(database)/documents/profiles/$(uid))` を検証し、架空のデタラメなUID文字列の混入を防ぐ。
+     - **対局人数との整合**: `resource.data.playerCount == 3` の場合は `initialSeatUids[3] == null` であること。
+3. **対局開始後（`resource.data.status != 'lobby'`）の不変保証**:
+   - `playing` 中、`playing → finished` 遷移時、および `closed` 遷移時を含むすべての更新において、`request.resource.data.initialSeatUids == resource.data.initialSeatUids` を必須条件とし、**対局開始後はホストであっても `initialSeatUids` を一切変更できない**ことを保証する。
+
+### 4.3 ルーム直下に公開してよいデータ・禁止データ
 - **公開許可フィールド**: `roomCode`, `status`, `hostUid`, `playerCount`, `gameMode`, `seatUids`, `memberUids`, `initialSeatUids`, `seatNames`, `seatIsHuman`, `seatProfilesJson`（公開戦績・名前のみ）, `hostHeartbeat`, `scores`, `kyotaku`, `roundResult`（終局時）, `createdAt`, `updatedAt`, `finishedAt`, `closedAt`
 - **保存禁止フィールド**: 他プレイヤーの手牌（`hands`, `myHand`, `playerHands`）、山牌（`wall`, `deck`）、裏ドラ表示牌（`uraInds`）、および個別盤面JSON（`stateJson`）。これらは必ず対象プレイヤー限定の `seats/{seatIdx}` にのみ書き込む。
 
-### 4.3 ステータス遷移 (`status`)
-- `lobby` → `playing`（ホストのみ。この遷移時に `initialSeatUids` を確定保存し、以降は変更不可とする）
+### 4.4 ステータス遷移 (`status`)
+- `lobby` → `playing`（ホストのみ。この遷移時に `initialSeatUids` を `seatUids` と完全一致させて確定保存）
 - `playing` → `finished`（ホストのみ。終局確定時に `scores`・`kyotaku`・`roundResult` を同時に記録）
 - `lobby` / `playing` / `finished` → `closed`（ホストのみ）
 - **禁止**: `finished` から `playing` や `lobby` への巻き戻しは禁止。
@@ -144,27 +147,17 @@
 ### 6.1 採用方針：Lazy Migration（チャット画面オープン時の段階移行）
 旧形式のチャット履歴（親ドキュメント `chats/{chatRoomId}` が未存在で、配下の `chats/{chatRoomId}/messages` にのみデータが存在する状態）については、**Lazy Migration（ユーザーが該当チャットを開いたタイミングで新形式へ移行する方式）**を採用する。
 
-### 6.2 移行判定・重複防止・旧データ保全ルール
-1. **UID分割の禁止**:
-   - アカウントIDに `_` が含まれ得るため（`^[a-zA-Z0-9_-]{3,16}$`）、`chatRoomId` を `_` で分割してUIDを推測・復元する実装は行わない。
-   - 親ドキュメントに設定する `participants` は、必ず**現在ログイン中の自分のUID（`myUid`）**と、**チャット画面を開いた相手ユーザーのUID（`targetUid`）**のペア（`[myUid, targetUid]`）から生成する。
-2. **旧形式判定と重複移行防止（冪等性）**:
-   - チャット画面を開いた際、まず `getDoc(doc(db, 'chats', chatRoomId))` で親ドキュメントの存在および `participants` 配列の有無を確認する。
-   - **既に親ドキュメント（`participants` 付き）が存在する場合**：移行済み（新形式）と判定し、移行処理はスキップしてそのままメッセージ購読へ進む（重複移行の防止）。
-   - **親ドキュメントが存在しない場合**：旧形式（未移行）と判定し、`setDoc(doc(db, 'chats', chatRoomId), { participants: [myUid, targetUid], migratedAt: serverTimestamp(), createdAt: serverTimestamp() })`（`merge` なし・新規作成専用）を実行して親ドキュメントを作成する。
-   - 2人が同時にチャットを開いて片方が先に作成完了した場合は、`permission-denied` を捕捉したうえで再度 `getDoc` を実行し、作成済みドキュメントを確認して正常続行する。
-3. **移行失敗時の旧データ保全（非破壊保証）**:
-   - 移行処理は「親ドキュメント `chats/{chatRoomId}` の新規作成（`create`）」のみを行い、配下の既存サブコレクション `chats/{chatRoomId}/messages` に対する削除・上書き・移動は一切行わない。
-   - そのため、ネットワークエラーや権限エラー等で親ドキュメントの作成に失敗した場合でも、**既存のチャット履歴（`messages`）は一切失われずそのまま保持される**。
-   - 失敗時はメッセージ購読を開始せずエラー表示・再試行導線を提示し、次回チャットを開いた際に再度 Lazy Migration が試行される。
-4. **旧 `messages` 実データ構造の確認前提**:
-   - 移行後に既存メッセージを表示する際、旧 `messages` ドキュメント内のフィールド名（送信者UID・本文・タイムスタンプ等）が新 Rules と互換性があるか実データ・実コードで確認したうえで実装する。
-
-### 6.3 Security Rules との整合性
-- **`chats/{chatRoomId}`**:
-  - `allow get`: 認証済み本人が `resource == null`（未存在確認時）または `request.auth.uid in resource.data.participants` の場合のみ許可（`list` は禁止）。
-  - `allow create`: 認証済み本人が `request.resource.data.participants`（長さ2・重複なし・文字列配列）に含まれており、他フィールドが想定スキーマ通りである場合のみ許可。
-  - `allow update, delete`: **全面禁止（`if false`）** とし、`participants` の後からの改ざん・削除を防止。
-- **`chats/{chatRoomId}/messages/{msgId}`**:
-  - `allow read`: 親ドキュメント `chats/{chatRoomId}` の `participants` に `request.auth.uid` が含まれる場合のみ許可。
-  - `allow create`: 親ドキュメントの `participants` に `request.auth.uid` が含まれ、かつ `request.resource.data.senderUid == request.auth.uid` である場合のみ許可（`update`・`delete` 禁止）。
+### 6.2 Security Rules 検証と「正しい相手とのチャット」保証設計
+1. **未存在ドキュメントへの `get` 許可可否（Firestore Security Rules 仕様）**:
+   - Firestore Security Rules では、単一ドキュメントに対する `getDoc()` 呼び出し時に対象ドキュメントが存在しない場合、`resource == null` として評価される（`list` クエリでは許可されない）。
+   - したがって、`chats/{chatRoomId}` に以下のルールを設定することで、**未存在ドキュメントへの存在確認 `getDoc` は許可しつつ、既に存在する他人のチャット部屋への `getDoc` は `resource != null` かつ非参加者となるため確実に拒否**できる。
+   ```javascript
+   match /chats/{chatRoomId} {
+     allow get: if request.auth != null && (
+       resource == null ||
+       request.auth.uid in resource.data.participants
+     );
+     allow list: if false;
+     allow create: if isValidChatCreate(chatRoomId);
+     allow update, delete: if false;
+   }
