@@ -199,3 +199,41 @@ match /chats/{chatRoomId} {
   allow create: if isValidChatCreate(chatRoomId);
   allow update, delete: if false;
 }
+```
+
+2. **「正しい相手とのチャット」およびID整合性の保証ポイント**:
+   - **ソート順強制（`p[0] < p[1]`）**：`participants` 配列自体を辞書順昇順に固定することで、クライアントごとの順序揺れや重複ドキュメント作成を防ぐ。
+   - **`~` 連結による逆方向一致検証（`(p[0] + '~' + p[1]) == chatRoomId`）**：UID分割を行わず、`participants` の2要素を `~` で連結した文字列とパスパラメータ `chatRoomId` の完全一致を検証する（`"a_b~c"` と `"a~b_c"` を厳密に区別）。
+   - **相手ユーザーの実在確認**：双方の `profiles/{uid}` が実在することを `exists()` で検証する。
+   - **`users/{uid}.friends` の構造（コード調査確定）**：Ver.18.5 では `users/{uid}.friends` が UID 文字列の配列ではなく、戦績キャッシュを含む**オブジェクトの配列**（`[{ uid, name, matches, ranks, highScore, bestHand, updatedAt }, ...]`）として保存されている。Firestore Rules では配列内オブジェクトの特定キーを `in` で直接判定できないため、`exists(/databases/$(database)/documents/profiles/$(uid))` による実在検証を基本とし、必要に応じて `users/{uid}.friendUids`（文字列配列）を併設する。
+
+### 6.3 移行判定・重複防止・失敗時の旧データ保全
+1. **旧形式判定と重複移行防止**:
+   - チャット画面を開いた際、ソート済み `participants = [myUid, targetUid].sort()` および `chatRoomId = participants[0] + '~' + participants[1]` を生成し、`getDoc(doc(db, 'chats', chatRoomId))` で親ドキュメントの存在を確認する。
+   - 既に `participants` 付きの親ドキュメントが存在する場合は「移行済み（新形式）」と判定し、作成処理をスキップしてメッセージ購読へ進む。
+   - 親ドキュメントが存在しない場合のみ「旧形式（未移行）」と判定し、`setDoc(doc(db, 'chats', chatRoomId), { participants: participants, migratedAt: serverTimestamp(), createdAt: serverTimestamp() })`（`merge` なし・新規作成専用）を実行する。
+2. **同時作成時の競合処理**:
+   - 2人が同時にチャットを開いて片方が先に作成完了した場合、もう片方の `setDoc` は `allow update: if false` により `permission-denied` となる。クライアントはこれを捕捉して再度 `getDoc` を実行し、相手が作成した親ドキュメントを取得して正常続行する。
+3. **移行失敗時の旧データ保全（非破壊保証）**:
+   - 移行処理は親ドキュメント `chats/{chatRoomId}` の新規作成（`create`）のみを行い、配下の既存 `chats/{chatRoomId}/messages` に対する削除・上書き・移動は一切行わない。
+   - ネットワーク障害等で親ドキュメント作成に失敗しても**旧履歴は一切失われず保持**され、画面には再試行案内を表示する。
+
+### 6.4 `messages` サブコレクションおよび旧 `chatRoomId` の仕様（確定）
+- **Ver.18.5 コード調査で確定した実構造**:
+  1. **`chats/{chatRoomId}/messages/{msgId}` の保存フィールド**:
+     - `senderUid`（string）：送信者のユーザーID（旧実装では未ログイン仮UID `MJ` + 英数字6桁が入るケースあり）
+     - `senderName`（string）：送信時の表示名
+     - `text`（string）：メッセージ本文
+     - `createdAt`（Timestamp）：`serverTimestamp()`
+     - `inviteRoomCode`（string, 任意）：部屋招待時のみ付与される4桁部屋番号
+  2. **旧 `chatRoomId` 生成式と新 `~` 連結ルームの扱い**:
+     - Ver.18.5 では `[uidA, uidB].sort().join('_')` で `chatRoomId` を生成していた。
+     - 新 Rules 適用後は、新規作成・送信はすべて `~` 連結（`p[0] + '~' + p[1]`）に統一する。
+  3. **新規メッセージ作成（`create`）時の Security Rules 検証**:
+     - 親 `chats/{chatRoomId}` の `participants` に `request.auth.uid` が含まれていること。
+     - `request.resource.data.senderUid == request.auth.uid` であること。
+     - `senderName`（string, 1〜16文字）、`text`（string, 1〜200文字）、`createdAt`（timestamp）が正しい型・サイズであり、`inviteRoomCode` が含まれる場合は4桁数字（`^[0-9]{4}$`）であること。
+- **Phase 0 実データ確認結果と後方互換方針（完了）**:
+  - **ルートコレクション（`users` / `chats`）の確認結果**: Firebase Console にて本番対象プロジェクト（`majong-online` / `(default)`）の Cloud Firestore を目視確認した結果、ルートコレクション一覧に `users` および `chats` は存在せず、親ドキュメント単位では **0件** であることを確認した。
+  - **旧形式メッセージサブコレクション（`chats/{chatRoomId}/messages`）の確認状況（未確認）**: 親ドキュメントが存在しないサブコレクション配下の旧形式メッセージ有無については、コンソール上で個別展開しての直接確認を行っていないため **未確認** とする（コンソール仕様上はサブコレクションのみ残存している場合でもルートに `chats` コレクション名が表示されるが、直接展開による検証は未実施のため安全側で未確認として扱う）。
+  - **後方互換設計の維持方針**: サブコレクション配下に旧データが残存している可能性および端末側 `localStorage`（`mahjong_cloud_auth_v1`）に旧認証情報が残存している可能性を考慮し、後方互換設計（旧 `passCode` 移行・`legacyStats` 退避・平文削除、およびチャット Lazy Migration と旧 `messages` 非破壊保全）は安全策としてそのまま維持する。以上をもって Phase 0 を完了とする。
