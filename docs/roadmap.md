@@ -9,18 +9,19 @@
 
 ## 2. フェーズ別 開発優先順位
 
-### Phase 0：【現在地・実装着手前】残存コード確認 ＆ 初期持ち点仕様の確定
-実装・Emulatorテストの前に、未確定事項（初期持ち点オプション）と旧データ構造の確認を完了する。
+### Phase 0：【現在地・実装着手前】残存コード確認 ＆ 未確定仕様の確定
+実装・Emulatorテストの前に、残存確認事項（初期持ち点オプション・旧チャット実構造・チャット相手条件）を確定する。
 - **確定済み方針（反映完了）**:
   - 未ログインユーザーはローカル機能のみ（オンライン利用時は正式ログイン必須・匿名認証なし）。
   - 「ログイン」と「新規登録」のUI導線・サーバー処理を分離。
-  - `initialSeatUids`（対局開始時固定配列）と `seatUids`（現在の着席配列）を分離し、途中切断時も `initialSeatUids` 基準で最終席の成績を記録。
-  - 旧チャット履歴は **Lazy Migration**（チャット画面オープン時に旧形式判定→親ドキュメントのみ作成、重複防止・失敗時旧データ保全）で移行。
+  - `initialSeatUids`（対局開始時固定配列）と `seatUids`（現在の着席配列）を分離し、Security Rules で一致・重複・不変性を検証したうえで、途中切断時も `initialSeatUids` 基準で最終席の成績を記録。
+  - 旧チャット履歴は **Lazy Migration**（`resource == null` の `get` 許可による未存在判定 → 親ドキュメントのみ `create`、重複防止・失敗時旧データ保全）で移行。
 - **残りの確定待ち項目**:
   1. **【未確定・確認待ち】初期持ち点オプションの有無と点数保存則の計算式**:
      - Ver.18.5 のルーム作成画面・対局開始処理で初期持ち点を変更できる選択肢があるか確認し、固定値前提ではなくルームの初期持ち点設定値（例：`initialScore * playerCount`）に応じて総和を検証する仕様を確定する。
-  2. **【コード・データ確認】旧 `chats/{chatRoomId}/messages` の実構造確認**:
-     - 既存のメッセージドキュメントが持つフィールド名（送信者UID・本文・時刻等）を確認し、Lazy Migration 後の表示・Rules と整合させる。
+  2. **【実コード・実DB確認待ち】旧 `chats/{chatRoomId}/messages` の実構造およびチャット相手条件**:
+     - 既存の `messages` ドキュメントのフィールド名・型（送信者UID・本文・タイムスタンプ等）を確認し、新仕様との互換描画・Rules を確定する。
+     - チャット相手がフレンド登録済みユーザー限定かどうかを確認する。
 
 ---
 
@@ -32,15 +33,24 @@
      - 新規登録関数（単一トランザクションによるID重複確認・`auth_verifiers` / `users` / `profiles` 一括作成）とログイン関数（ハッシュ検証・旧 `passCode` 移行・`legacyStats` 退避・平文削除）を分離して実装する。
      - ハッシュ化、試行回数制限、共通エラー応答、App Check 連携を組み込む。
   2. **Ver.18.5 構造に適合した `firestore.rules` の作成**:
-     - `mahjong_rooms/{code}` の `seatUids`・`memberUids`・`initialSeatUids` 整合性（`playing` 遷移後の `initialSeatUids` 変更禁止を含む）、`seats/{seatIdx}`・`events`・`join_replies` の本人限定閲覧、`actions` の権限を定義する。
-     - `users/{uid}`（`legacyStats` / `localStats`）、`profiles/{uid}.stats`（サーバー専用更新）、`chats/{chatRoomId}`（Lazy Migration 用の `create` のみ許可・`update`/`delete` 禁止による `participants` 不変保証）、`feedbacks`（投稿専用）を定義する。
+     - `mahjong_rooms/{code}` の `seatUids`・`memberUids`・`initialSeatUids` 整合性（`lobby -> playing` 遷移時の `initialSeatUids == seatUids` 完全一致、ID形式・`profiles` 実在・重複禁止、対局開始後の `initialSeatUids` 変更禁止）、`seats/{seatIdx}`・`events`・`join_replies` の本人限定閲覧、`actions` の権限を定義する。
+     - `users/{uid}`（`legacyStats` / `localStats`）、`profiles/{uid}.stats`（サーバー専用更新）、`chats/{chatRoomId}`（未存在時の `get` 許可、`create` 時の `participants` 2名・`chatRoomId` 連結一致・相手実在検証、`update`/`delete` 禁止による不変保証）、`feedbacks`（投稿専用）を定義する。
   3. **オンライン戦績集計 Cloud Functions (`recordOnlineMatchStats`) の実装**:
      - `status: 'playing' -> 'finished'` をトリガーに、`initialSeatUids` の非 `null` 要素数が2名以上の対局のみ集計する（人間1名＋CPUのみは除外）。
      - 途中切断プレイヤーを含め、`initialSeatUids` に記録された元の人間プレイヤー全員の最終席の点数・順位を `profiles/{uid}.stats` に記録する。
      - 点数保存則（Phase 0 で確定した初期持ち点設定に応じた総和検証、`kyotaku` は1000点単位の供託点数、マイナス点許容）と二重集計防止（`match_results/{code}`）を検証する。
-  4. **Firebase Emulator での自動テスト実施**:
-     - **新規登録の競合テスト**：同じ `userId` に対して複数の新規登録が同時に実行された際、Firestore トランザクションによって一方だけが成功し、他方が重複エラーで拒否されることを検証する。
-     - その他、既存移行・権限制御（`seatUids` による他席閲覧拒否、`initialSeatUids` 改ざん拒否、`chats` 重複作成・改ざん拒否）・点数保存則検証・途中切断戦績集計のテストを実行し、全件パスを確認する。
+  4. **Firebase Emulator での自動テスト実施（必須検証項目）**:
+     - **認証競合テスト**：同じログインIDで複数の新規登録が同時に実行された場合、Firestore Transaction によって一方だけが成功し、他方が重複エラーになること。
+     - **`initialSeatUids` 整合性テスト**：
+       - `lobby -> playing` 遷移時に `initialSeatUids` と `seatUids` が不一致の場合に拒否されること。
+       - 同一UIDの重複着席、不正形式UID、または `profiles` に存在しない架空UIDが含まれる場合に拒否されること。
+       - 対局開始後（`playing` / `finished` / `closed`）に `initialSeatUids` の変更を試みると拒否されること。
+     - **Lazy Migration ＆ チャット Rules テスト**：
+       - 未存在の親ドキュメント `chats/{chatRoomId}` に対する単一 `get` が許可され、`list` クエリは拒否されること。
+       - `participants` に自分以外の第2要素として無関係な第三者（`chatRoomId` と不一致）や架空UIDを指定した `create` が拒否されること。
+       - 2人が同時に親ドキュメント作成を実行した場合の競合処理（片方成功・片方は再取得で正常続行）および重複移行防止。
+       - 親ドキュメント作成が拒否・失敗した場合でも、配下の既存 `messages` データが削除・改変されずそのまま保全されること。
+     - **その他基本テスト**：既存アカウント移行、他席 `seats/{otherSeat}` 閲覧拒否、点数保存則検証、途中切断戦績集計の全件パス確認。
 - **完了条件**: Emulator 上で上記すべてのテストがパスしていること（本番デプロイ未実施）。
 
 ---
@@ -55,7 +65,7 @@ Emulator 検証済みのルール・Functions に合わせて `index.html` を�
      - 入室・離席・CPU代打切り替え時に `seatUids` と `memberUids` を更新し、対局開始時（`playing`）に `initialSeatUids` を固定保存する。
      - `join_replies` の `uid` キー統一、`showFinalStandings()` での `status: 'finished'`・`scores`・`kyotaku` 書き込みを実装する。
   4. **フレンドチャット Lazy Migration 実装 ＆ ご意見箱閲覧UI削除**:
-     - チャット画面オープン時に `getDoc` で旧形式判定を行い、親ドキュメント未存在時のみ `setDoc`（新規作成）で `participants` を補完する（失敗時は旧 `messages` を保持しエラー表示）。
+     - チャット画面オープン時に `getDoc` で旧形式判定を行い、親ドキュメント未存在時のみ `setDoc`（新規作成）で `participants` を補完する（失敗時は旧 `messages` を保持しエラー表示、旧 `messages` フィールドとの互換描画に対応）。
      - `toggleFeedbackAdminView()`・`loadFeedbackListFromCloud()`・閲覧ボタンを削除する。
 - **完了条件**: `作業用` ブランチ＋Emulator／検証環境で、全機能が正常動作すること。
 
