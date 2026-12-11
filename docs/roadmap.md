@@ -1,64 +1,65 @@
-# 今後の開発優先順位・ロードマップ（Ver.18.5 移行版）
+# 今後の開発優先順位・ロードマップ（Ver.18.5 適合版）
 
 ## 1. 開発の基本方針
-- **作業ブランチの徹底**: すべての実装・検証は `作業用` ブランチで行い、本番用 `main` ブランチはテスト完了・オーナー承認後にのみ反映する。
-- **現行Ver.18.5構造の尊重**: 既存の Firestore 中継方式（`mahjong_rooms/{roomCode}/seats/{seatIdx}`）・`hostHeartbeat`・4桁部屋コード・CPU代打・カットイン演出を維持し、不要な全面書き換え（`player_secrets` への再設計等）は行わない。
-- **検証優先のデプロイ**: Firebase Emulator 上で Security Rules および Cloud Functions の自動テストをすべてパスさせてから本番環境へ反映する。
+- **作業ブランチの徹底**: すべての調査・修正・検証は `作業用` ブランチで行い、`main` ブランチはオーナーの最終承認後にのみ反映する。
+- **既存実装の尊重**: Ver.18.5 の既存 Firestore リレー方式（`mahjong_rooms/{code}/seats/{seatIdx}`）・4桁部屋コード・カットイン・チャット・CPU代打機能を壊さず、セキュリティと整合性を段階的に強化する。
+- **検証優先**: 本番環境へのデプロイおよびルール適用は、Firebase Emulator での自動テスト完了後にのみ実施する。
 
 ---
 
 ## 2. フェーズ別 開発優先順位
 
-### Phase 1：【最優先】認証基盤・Firestore Rules・Cloud Functions v2 の構築と Emulator 検証
-フロントエンド改修と並行して安全に切り替えられるよう、バックエンド基盤と既存アカウント移行処理を先に構築・検証する。
-- **前提確認**: Firebase Blaze プランの有効化と予算アラート設定（Cloud Functions v2 利用のため）。
-- **対象ファイル**: `firestore.rules`, `firestore.rules.test.js`, `functions/index.js`, `functions/test/*.test.js`, `firebase.json`
+### Phase 1：【最優先】認証移行基盤・Rules・Cloud Functions の構築と Emulator 検証
+フロントエンド改修の前に、Custom Token 認証・セキュリティルール・オンライン戦績集計のバックエンド基盤を構築し、ローカル Emulator で検証する。
+- **対象ファイル**: `firestore.rules`, `firestore.rules.test.js`, `functions/index.js`, `functions/test/recordOnlineMatchStats.test.js`, `firebase.json`
 - **作業内容**:
-  1. **認証・Custom Token 発行 Functions (`authenticateWithPasscode`) の実装**:
-     - ID・パスコード検証、ハッシュ化保存（`auth_verifiers/{uid}`）、レート制限・アカウント存在推測防止を実装する。
-     - 既存アカウントの初回ログイン時移行（平文 `passCode` 削除 ＋ `users/{uid}.stats` の `legacyStats` 退避）を実装する。
-  2. **Firestore Security Rules (`firestore.rules`) の実装**:
-     - `seats/{seatIdx}`・`events`・`join_replies` の座席本人限定アクセス制御（`seatUids` / `memberUids` 整合性検証）。
-     - `users/{uid}`（`legacyStats` 保護・`localStats` 本人更新）と `profiles/{uid}`（`stats` クライアント書込禁止）の分離。
-     - `chats/{chatRoomId}` の `participants` 検証と `feedbacks` の投稿専用化（読み取り全面禁止）。
-  3. **オンライン戦績集計 Functions (`recordOnlineMatchStats`) の実装**:
-     - `mahjong_rooms/{roomCode}` の `playing` → `finished` 遷移をトリガーに、人間2名以上の対局のみ集計（人間1名＋CPUのみは除外）。
-     - トビ終了（マイナス点）許容および点数保存則（4麻 `100000`点 / 3麻 `105000`点、`sum(scores) + kyotaku`）の検証、二重集計防止ロックを実装。
-  4. **Firebase Emulator での自動テスト実行**:
-     - Rules テスト・Functions テスト（認証移行・正常集計・トビ終了・CPUのみ除外・不正アクセス拒否）を全件パスさせる。
-- **完了条件**: Emulator 上の自動テストがすべて成功し、仕様上の不備がないこと。
+  1. **Custom Token 認証＆既存アカウント移行関数の実装**:
+     - ID・合言葉を検証して Firebase Custom Token を発行する Cloud Functions を実装する。
+     - 初回ログイン時に旧 `users/{uid}.passCode` を検証し、`auth_verifiers/{uid}` へハッシュ移行＋旧 `stats` を `legacyStats` へ退避＋平文 `passCode` 削除を行う移行ロジックを組み込む。
+  2. **Ver.18.5 構造に適合した `firestore.rules` の作成**:
+     - `mahjong_rooms/{code}` の `seatUids` / `memberUids` 整合性、`seats/{seatIdx}`・`events`・`join_replies` の本人限定閲覧、`actions` の権限を定義する。
+     - `users/{uid}`（`legacyStats` / `localStats`）、`profiles/{uid}.stats`（サーバー専用更新）、`chats/{chatRoomId}`（`participants` 2名限定）、`feedbacks`（投稿専用）のルールを定義する。
+  3. **オンライン戦績集計 Cloud Functions (`recordOnlineMatchStats`) の実装**:
+     - `status: 'playing' -> 'finished'` をトリガーに、人間2名以上の対局のみ集計する（人間1名＋CPUのみは除外）。
+     - 点棒保存則（四麻 `sum(scores) + kyotaku == 100000` / 三麻 `105000`、マイナス点許容）と二重集計防止（`match_results/{code}`）を実装する。
+  4. **Firebase Emulator での自動テスト実施**:
+     - Firestore Rules テストおよび Cloud Functions テストを Emulator 上で実行し、全件パスを確認する。
+- **完了条件**: Emulator 上で認証移行・権限制御・戦績集計のテストがすべてパスしていること（この段階では本番デプロイ未実施）。
 
 ---
 
-### Phase 2：【優先度：高】`index.html`（Ver.18.5）の新認証・新ルール適合改修
-Emulator 検証済みのルール・Functions に合わせて `index.html` を最小差分で改修する。
+### Phase 2：【優先度：高】`index.html`（Ver.18.5）の新仕様適合改修
+Emulator 検証済みのルール・Functions に合わせて `index.html` を最小限の差分で改修する。
 - **対象ファイル**: `index.html`
 - **作業内容**:
-  1. **ログイン・認証処理の切り替え**:
-     - `loginOrRegisterCloudAccount()` および自動復元処理を Cloud Functions 呼び出し ＋ `signInWithCustomToken()` へ変更し、平文 `passCode` の保存・送信を削除する。
-  2. **戦績表示・保存の分離対応**:
-     - CPU戦（`solo`）の保存・リセット先を `users/{uid}.localStats` に変更する。
-     - オンライン戦績は `profiles/{uid}.stats` から読み取って表示し、戦績画面で旧戦績（`legacyStats`）も閲覧できるようにする。
-  3. **オンラインルームの `seatUids` / `memberUids` 対応と終局遷移**:
-     - `createNetRoom()`・入室処理・離席/CPU代打処理で `hostUid`・`seatUids`・`memberUids` を常に原子的に同期する。
-     - `showFinalStandings()` 実行時に `status: 'finished'` と最終スコア・供託をルームドキュメントへ書き込み、全人間プレイヤーの戦績集計を発火させる。
-  4. **チャット親ドキュメント補完とフィードバック一覧削除**:
-     - `openFriendChat()` で `chats/{chatRoomId}` の親ドキュメント（`participants: [myUid, targetUid]`）を安全に作成・補完する。
-     - `toggleFeedbackAdminView()`・`loadFeedbackListFromCloud()` および「📋 報告一覧を見る」ボタンを削除する。
-- **完了条件**: Emulator 環境に接続した `index.html` で、新規登録・既存アカウント移行・CPU戦・オンライン戦・フレンドチャット・ご意見投稿がすべて正常動作すること。
+  1. **ログイン処理の Custom Token 対応**:
+     - `loginOrRegisterCloudAccount()` および自動セッション復元を Cloud Functions 経由の `signInWithCustomToken()` に切り替える。
+  2. **戦績保存・表示の3層分離対応**:
+     - 旧戦績の閲覧枠（`legacyStats`）、CPU戦の保存・リセット先（`users/{uid}.localStats`）、オンライン戦の読み取り専用表示（`profiles/{uid}.stats`）を分離する。
+  3. **ルーム座席管理（`seatUids` / `memberUids`）と終局（`finished`）更新の実装**:
+     - 部屋作成・入室承認・離席・CPU代打切り替え時に `seatUids`・`memberUids`・`seatIsHuman`・`seatNames` を同時に整合更新する。
+     - `join_replies` のドキュメントIDを `clientId` から `uid` へ統一する。
+     - `showFinalStandings()` 時に `status: 'finished'`、`scores`、`kyotaku`、`roundResult` を Firestore へ書き込み、Cloud Functions による全参加者戦績集計を発火させる。
+  4. **フレンドチャット親ドキュメント補完 ＆ ご意見箱閲覧UI削除**:
+     - `openFriendChat()` / `sendFriendChatMsg()` で親ドキュメント `chats/{chatRoomId}`（`participants`）が存在しない場合に自動作成する。
+     - `toggleFeedbackAdminView()` と `loadFeedbackListFromCloud()` および「📋 報告一覧を見る」ボタンを削除する。
+- **完了条件**: `作業用` ブランチ＋Emulator／検証環境で、ログイン・CPU戦・オンライン戦（ホスト／ゲスト双方）・チャット・フィードバック投稿がすべて正常動作すること。
 
 ---
 
-### Phase 3：【優先度：中】結合テスト・本番環境への段階デプロイ
+### Phase 3：【優先度：中】本番デプロイ ＆ 既存データ移行確認
 - **作業内容**:
-  1. Netlify（`作業用` ブランチ）および承認済みドメイン設定を確認する。
-  2. Firebase 本番環境へ `firestore.rules` と Cloud Functions v2 をデプロイする。
-  3. 実機（iPad / スマホ複数台）で既存アカウント移行・オンライン対局終局・戦績加算・チャットを確認する。
-  4. 問題がないことを確認後、`作業用` ブランチを `main` ブランチへマージする。
-- **完了条件**: 本番環境で既存ユーザーのデータを損なうことなく新セキュリティ仕様が稼働していること。
+  1. Firebase Blaze プランおよび予算アラートを確認したうえで、`firestore.rules` と Cloud Functions をデプロイする。
+  2. テスト用アカウントで旧 `passCode` → ハッシュ移行、および旧 `stats` → `legacyStats` 退避が正常に完了することを確認する。
+  3. オーナー承認後、`作業用` ブランチを `main` ブランチへ反映する。
 
 ---
 
-### Phase 4：【優先度：低〜中】UI/UX 改善と将来的なセキュリティ高度化
-- **UI/UX 調整**: iPad・スマホ画面での鳴きボタン・チャット・結果モーダルの視認性微調整。
-- **将来課題（セキュリティ強化）**: ホスト端末信頼モデルの改善（参加者全員の終局合意ハッシュ検証やサーバー側進行検証の検討）。
+### Phase 4：【優先度：中〜低】実機（iPad / スマホ）UI・エッジケース改善
+- iPad Safari・スマートフォン画面でのタップ領域・ボタン配置の微調整。
+- 三人麻雀・四人麻雀の特殊局面（ダブロン・トリロン・途中流局・パオ精算）の動作確認。
+
+---
+
+### Phase 5：【将来拡張】ホスト権威モデルのセキュリティ高度化
+- 悪意あるホストによる虚偽スコア送信を防ぐため、参加者全員の終局結果ハッシュ署名検証、またはサーバー側でのゲーム進行管理への移行を検討する。
