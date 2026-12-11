@@ -161,3 +161,21 @@ Firestore Security Rules の `mahjong_rooms/{code}` において、以下の検�
      allow create: if isValidChatCreate(chatRoomId);
      allow update, delete: if false;
    }
+   
+### 6.3 移行判定・重複防止・失敗時の旧データ保全
+1. **旧形式判定と重複移行防止**:
+   - チャット画面を開いた際、まず `getDoc(doc(db, 'chats', chatRoomId))` で親ドキュメントの存在を確認する。
+   - 既に `participants` 付きの親ドキュメントが存在する場合は「移行済み（新形式）」と判定し、作成処理をスキップしてメッセージ購読へ進む。
+   - 親ドキュメントが存在しない場合のみ「旧形式（未移行）」と判定し、`setDoc(doc(db, 'chats', chatRoomId), { participants: [myUid, targetUid].sort(), migratedAt: serverTimestamp(), createdAt: serverTimestamp() })`（`merge` なし・新規作成専用）を実行する。
+2. **同時作成時の競合処理**:
+   - 2人が同時にチャットを開いて片方が先に作成完了した場合、もう片方の `setDoc` は `allow update: if false` により `permission-denied` となる。クライアントはこれを捕捉して再度 `getDoc` を実行し、相手が作成した親ドキュメントを取得して正常続行する。
+3. **移行失敗時の旧データ保全（非破壊保証）**:
+   - 移行処理は親ドキュメント `chats/{chatRoomId}` の新規作成（`create`）のみを行い、配下の既存 `chats/{chatRoomId}/messages` に対する削除・上書き・移動は一切行わない。
+   - ネットワーク障害等で親ドキュメント作成に失敗しても**旧履歴は一切失われず保持**され、画面には再試行案内を表示する。
+
+### 6.4 `messages` サブコレクションのデータ構造と確認前提（【確認待ち】）
+- **実コード・実データ確認待ち項目**:
+  1. Ver.18.5 の `chats/{chatRoomId}/messages/{msgId}` に保存されている実際のフィールド名（送信者UID・送信者表示名・本文・タイムスタンプのキー名と型）。
+  2. 過去に未ログイン仮UID（`MJ...`）で送信された旧メッセージが混在している場合の表示・移行扱い。
+- **反映方針**:
+  - 上記を確認したうえで、新 Rules 適用後も**既存の旧 `messages` がそのまま閲覧（`read`）可能であること**、および新規メッセージ作成（`create`）時の必須フィールド・`senderUid == request.auth.uid` 検証と矛盾しないことを保証する。
