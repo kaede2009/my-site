@@ -26,8 +26,10 @@
   - **フレンドチャット（`chats`）と `friends` の構造確定**:
     - `messages` の実フィールド（`senderUid`, `senderName`, `text`, `createdAt`, `inviteRoomCode`）、旧 `_` 連結式、仮UID（`MJ...`）混在、`users/{uid}.friends` のオブジェクト配列構造を確認済み。
     - ソート済み `participants`（`p[0] < p[1]`）を `~` 区切りで連結した `chatRoomId`（衝突対策済み）に統一し、**Lazy Migration**（チャット画面オープン時に旧形式判定→親ドキュメントのみ作成、重複防止・失敗時旧データ保全）で移行する。
-- **Phase 0 実データ確認結果（正式完了）**:
-  - Firebase Console にて本番対象プロジェクト（`majong-online` / `(default)`）の Cloud Firestore を目視確認した結果、既存コレクション（`users` / `chats` 等）は **0件** であり、想定外のフィールド構造や破損ドキュメントが存在しないことを確認した。後方互換（旧 `passCode` 移行およびチャット Lazy Migration）は安全策として設計通りに維持し、Phase 0 を正式完了とした。
+- **Phase 0 実データ確認結果と後方互換方針（正式完了）**:
+  - **ルートコレクション（`users` / `chats`）の確認結果**: Firebase Console にて本番対象プロジェクト（`majong-online` / `(default)`）の Cloud Firestore を目視確認した結果、ルートコレクション一覧に `users` および `chats` は存在せず、親ドキュメント単位では **0件** であることを確認した。
+  - **旧形式メッセージサブコレクション（`chats/{chatRoomId}/messages`）の確認状況（未確認）**: 親ドキュメントが存在しないサブコレクション配下の旧形式メッセージ有無については、コンソール上で個別展開しての中身確認を行っていないため **未確認** とする（コンソール仕様上はサブコレクションのみ残存時もルートに `chats` が表示されるが、直接展開による検証は未実施のため安全側で未確認として扱う）。
+  - **後方互換設計の維持方針**: サブコレクション配下に旧データが残存している可能性および端末 `localStorage`（`mahjong_cloud_auth_v1`）に旧認証情報が残存している可能性を考慮し、後方互換設計（旧 `passCode` 移行・`legacyStats` 退避・平文削除、およびチャット Lazy Migration と旧 `messages` 非破壊保全）は安全策としてそのまま維持し、以上をもって Phase 0 を正式完了とした。
 
 ---
 
