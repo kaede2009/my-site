@@ -2,7 +2,7 @@ process.env.FUNCTIONS_EMULATOR = 'true';
 process.env.FIRESTORE_EMULATOR_HOST = process.env.FIRESTORE_EMULATOR_HOST || '127.0.0.1:8080';
 process.env.FIREBASE_AUTH_EMULATOR_HOST = process.env.FIREBASE_AUTH_EMULATOR_HOST || '127.0.0.1:9099';
 process.env.FUNCTIONS_EMULATOR_HOST = process.env.FUNCTIONS_EMULATOR_HOST || '127.0.0.1:5001';
-process.env.GCLOUD_PROJECT = process.env.GCLOUD_PROJECT || 'majong-online';
+process.env.GCLOUD_PROJECT = process.env.GCLOUD_PROJECT || 'demo-majong-test';
 
 const { describe, it, before, after, beforeEach } = require('node:test');
 const assert = require('node:assert/strict');
