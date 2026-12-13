@@ -1,0 +1,75 @@
+name: Firebase Emulator Tests
+
+on:
+  push:
+    branches:
+      - '作業用'
+  pull_request:
+    branches:
+      - '作業用'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  emulator-tests:
+    name: Run Firestore Rules & Functions Emulator Tests
+    if: github.event_name == 'pull_request' || github.ref == 'refs/heads/作業用'
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+
+    env:
+      GCLOUD_PROJECT: demo-majong-test
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Java 21 (Required by Firestore Emulator)
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+
+      - name: Setup Node.js 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+
+      - name: Cache Firebase Emulator binaries
+        uses: actions/cache@v4
+        with:
+          path: ~/.cache/firebase/emulators
+          key: ${{ runner.os }}-firebase-emulators-${{ hashFiles('package.json', 'package-lock.json') }}
+          restore-keys: |
+            ${{ runner.os }}-firebase-emulators-
+
+      - name: Install root dependencies
+        run: |
+          if [ -f package-lock.json ]; then
+            npm ci
+          else
+            npm install
+          fi
+
+      - name: Install functions dependencies
+        run: |
+          if [ -f functions/package-lock.json ]; then
+            npm --prefix functions ci
+          else
+            npm --prefix functions install
+          fi
+
+      - name: Run Firebase Emulator tests
+        run: npm run test:all
+
+      - name: Print Emulator debug logs on failure
+        if: failure()
+        run: |
+          for log in firebase-debug.log firestore-debug.log functions/firebase-debug.log; do
+            if [ -f "$log" ]; then
+              echo "=== $log ==="
+              tail -n 100 "$log"
+            fi
+          done
