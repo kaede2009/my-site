@@ -888,19 +888,20 @@ service cloud.firestore {
     // chats/{chatRoomId} フレンド1対1チャット（Lazy Migration ＆ ~区切りID）
     // =========================================================
     function isValidChatCreate(chatRoomId) {
-      let p = request.resource.data.participants;
-      return isSignedIn()
-        && p is list
-        && p.size() == 2
-        && isValidUid(p[0])
-        && isValidUid(p[1])
-        && p[0] < p[1]
-        && request.auth.uid in p
-        && (p[0] + '~' + p[1]) == chatRoomId
-        && exists(/databases/$(database)/documents/profiles/$(p[0]))
-        && exists(/databases/$(database)/documents/profiles/$(p[1]));
-    }
-
+  let p = request.resource.data.participants;
+  return isSignedIn()
+    && request.resource.data.keys().hasOnly(['participants'])
+    && request.resource.data.keys().hasAll(['participants'])
+    && p is list
+    && p.size() == 2
+    && isValidUid(p[0])
+    && isValidUid(p[1])
+    && p[0] < p[1]
+    && request.auth.uid in p
+    && (p[0] + '~' + p[1]) == chatRoomId
+    && exists(/databases/$(database)/documents/profiles/$(p[0]))
+    && exists(/databases/$(database)/documents/profiles/$(p[1]));
+}
     match /chats/{chatRoomId} {
       allow get: if isSignedIn() && (
         resource == null ||
