@@ -1,1 +1,20 @@
 
+{
+  "name": "functions",
+  "private": true,
+  "description": "Cloud Functions for Majong Online",
+  "main": "index.js",
+  "engines": {
+    "node": "22"
+  },
+  "scripts": {
+    "test": "GCLOUD_PROJECT=${GCLOUD_PROJECT:-demo-majong-test} node --test test/recordOnlineMatchStats.test.js"
+  },
+  "dependencies": {
+    "firebase-admin": "^12.7.0",
+    "firebase-functions": "^6.1.0"
+  },
+  "devDependencies": {
+    "firebase-functions-test": "^3.4.1"
+  }
+}
