@@ -629,16 +629,16 @@ describe('4. seats / events / actions / join_replies のアクセス制御と不
 });
 
 describe('5. チャット ID衝突対策・Lazy Migration・旧履歴(alice_bob)非破壊保全・メッセージ検証', () => {
-  it('["a_b", "c"] と ["a", "b_c"] が ~ 区切りで衝突せず分離され、不正形式はすべて拒否される', async () => {
-    await seedProfiles('a_b', 'c', 'a', 'b_c', 'outsider');
+  it('["a_b", "ccc"] と ["aaa", "b_c"] が ~ 区切りで衝突せず分離され、不正形式はすべて拒否される', async () => {
+    await seedProfiles('a_b', 'ccc', 'aaa', 'b_c', 'outsider');
     const abDb = authedDb('a_b');
-    const aDb = authedDb('a');
+    const aaaDb = authedDb('aaa');
     const outsiderDb = authedDb('outsider');
 
-    await assertSucceeds(getDoc(doc(abDb, 'chats', 'a_b~c')));
-    await assertFails(getDocs(collection(abDb, 'chats', 'a_b~c', 'messages')));
+    await assertSucceeds(getDoc(doc(abDb, 'chats', 'a_b~ccc')));
+    await assertFails(getDocs(collection(abDb, 'chats', 'a_b~ccc', 'messages')));
     await assertFails(
-      addDoc(collection(abDb, 'chats', 'a_b~c', 'messages'), {
+      addDoc(collection(abDb, 'chats', 'a_b~ccc', 'messages'), {
         senderUid: 'a_b',
         senderName: 'a_b',
         text: 'hello',
@@ -647,13 +647,13 @@ describe('5. チャット ID衝突対策・Lazy Migration・旧履歴(alice_bob)
     );
 
     await assertFails(
-      setDoc(doc(abDb, 'chats', 'a_b~c'), {
-        participants: ['c', 'a_b'],
+      setDoc(doc(abDb, 'chats', 'a_b~ccc'), {
+        participants: ['ccc', 'a_b'],
       })
     );
     await assertFails(
-      setDoc(doc(abDb, 'chats', 'a_b_c'), {
-        participants: ['a_b', 'c'],
+      setDoc(doc(abDb, 'chats', 'a_b_ccc'), {
+        participants: ['a_b', 'ccc'],
       })
     );
      // 存在しないユーザーとのチャット作成は拒否
@@ -665,31 +665,31 @@ describe('5. チャット ID衝突対策・Lazy Migration・旧履歴(alice_bob)
 
     // 余計なフィールドを含むチャット作成は拒否
     await assertFails(
-      setDoc(doc(abDb, 'chats', 'a_b~c'), {
-        participants: ['a_b', 'c'],
+      setDoc(doc(abDb, 'chats', 'a_b~ccc'), {
+        participants: ['a_b', 'ccc'],
         unexpectedField: 'not allowed',
       })
     );
     await assertSucceeds(
-      setDoc(doc(abDb, 'chats', 'a_b~c'), {
-        participants: ['a_b', 'c'],
+      setDoc(doc(abDb, 'chats', 'a_b~ccc'), {
+        participants: ['a_b', 'ccc'],
       })
     );
     await assertSucceeds(
-      setDoc(doc(aDb, 'chats', 'a~b_c'), {
-        participants: ['a', 'b_c'],
+      setDoc(doc(aaaDb, 'chats', 'aaa~b_c'), {
+        participants: ['aaa', 'b_c'],
       })
     );
 
-    await assertFails(getDoc(doc(aDb, 'chats', 'a_b~c')));
-    await assertFails(getDoc(doc(outsiderDb, 'chats', 'a_b~c')));
+    await assertFails(getDoc(doc(aaaDb, 'chats', 'a_b~ccc')));
+    await assertFails(getDoc(doc(outsiderDb, 'chats', 'a_b~ccc')));
 
     await assertFails(
-      updateDoc(doc(abDb, 'chats', 'a_b~c'), {
+      updateDoc(doc(abDb, 'chats', 'a_b~ccc'), {
         participants: ['a_b', 'outsider'],
       })
     );
-    await assertFails(deleteDoc(doc(abDb, 'chats', 'a_b~c')));
+    await assertFails(deleteDoc(doc(abDb, 'chats', 'a_b~ccc')));
   });
 
   it('旧形式 chats/alice_bob/messages を削除・移動せず保全しつつ、新形式 chats/alice~bob のみ Lazy Migration する', async () => {
@@ -734,14 +734,15 @@ describe('5. チャット ID衝突対策・Lazy Migration・旧履歴(alice_bob)
     assert.equal(fulfilledCount, 1);
 
     await testEnv.withSecurityRulesDisabled(async (ctx) => {
+      const adminDb = ctx.firestore();
       const legacySnap = await getDoc(
-        doc(ctx.firestore(), 'chats', 'alice_bob', 'messages', 'legacy_msg_1')
+        doc(adminDb, 'chats', 'alice_bob', 'messages', 'legacy_msg_1')
       );
       assert.equal(legacySnap.exists(), true);
       assert.equal(legacySnap.data().text, '旧_区切り形式のメッセージ履歴');
 
       const newMsgsBeforePost = await getDocs(
-        collection(ctx.firestore(), 'chats', 'alice~bob', 'messages')
+        collection(adminDb, 'chats', 'alice~bob', 'messages')
       );
       assert.equal(newMsgsBeforePost.size, 0);
     });
