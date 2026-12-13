@@ -1,0 +1,18 @@
+{
+  "name": "majong-online-test-env",
+  "private": true,
+  "description": "Firebase Emulator test environment for Firestore Rules and Cloud Functions",
+  "engines": {
+    "node": "22"
+  },
+  "scripts": {
+    "test:rules": "node --test firestore.rules.test.js",
+    "test:functions": "GCLOUD_PROJECT=demo-majong-test npm --prefix functions test",
+    "test:all": "GCLOUD_PROJECT=demo-majong-test firebase emulators:exec --project demo-majong-test --only auth,firestore,functions \"node --test firestore.rules.test.js && npm --prefix functions test\""
+  },
+  "devDependencies": {
+    "@firebase/rules-unit-testing": "^3.0.4",
+    "firebase": "^10.14.1",
+    "firebase-tools": "^13.24.0"
+  }
+}
