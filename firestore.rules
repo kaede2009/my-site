@@ -169,27 +169,28 @@ service cloud.firestore {
 
     // 点数合計・配列長・型・範囲の検証（四麻: 100,000点 / 三麻: 105,000点）
     function isValidScoresAndKyotaku(d, playerCount) {
+      let s = d.get('scores', null);
       return ('scores' in d)
         && ('kyotaku' in d)
-        && (d.scores is list)
+        && (s is list)
         && (d.kyotaku is int)
         && d.kyotaku >= 0
         && d.kyotaku % 1000 == 0
         && (
           (playerCount == 4
-            && d.scores.size() == 4
-            && d.scores[0] is int && d.scores[0] >= -500000 && d.scores[0] <= 500000
-            && d.scores[1] is int && d.scores[1] >= -500000 && d.scores[1] <= 500000
-            && d.scores[2] is int && d.scores[2] >= -500000 && d.scores[2] <= 500000
-            && d.scores[3] is int && d.scores[3] >= -500000 && d.scores[3] <= 500000
-            && (d.scores[0] + d.scores[1] + d.scores[2] + d.scores[3] + d.kyotaku) == 100000)
+            && s.size() == 4
+            && s[0] is int && s[0] >= -500000 && s[0] <= 500000
+            && s[1] is int && s[1] >= -500000 && s[1] <= 500000
+            && s[2] is int && s[2] >= -500000 && s[2] <= 500000
+            && s[3] is int && s[3] >= -500000 && s[3] <= 500000
+            && (s[0] + s[1] + s[2] + s[3] + d.kyotaku) == 100000)
           ||
           (playerCount == 3
-            && (d.scores.size() == 3 || (d.scores.size() == 4 && d.scores[3] is int && d.scores[3] == 0))
-            && d.scores[0] is int && d.scores[0] >= -500000 && d.scores[0] <= 500000
-            && d.scores[1] is int && d.scores[1] >= -500000 && d.scores[1] <= 500000
-            && d.scores[2] is int && d.scores[2] >= -500000 && d.scores[2] <= 500000
-            && (d.scores[0] + d.scores[1] + d.scores[2] + d.kyotaku) == 105000)
+            && (s.size() == 3 || (s.size() == 4 && s[3] is int && s[3] == 0))
+            && s[0] is int && s[0] >= -500000 && s[0] <= 500000
+            && s[1] is int && s[1] >= -500000 && s[1] <= 500000
+            && s[2] is int && s[2] >= -500000 && s[2] <= 500000
+            && (s[0] + s[1] + s[2] + d.kyotaku) == 105000)
         );
     }
 
@@ -214,25 +215,26 @@ service cloud.firestore {
     }
 
     function isSeatInfoUnchanged() {
+      let r = resource.data;
       let d = request.resource.data;
-      return d.seatUids == resource.data.seatUids
-        && d.memberUids == resource.data.memberUids
-        && ('initialSeatUids' in resource.data)
+      return d.seatUids == r.seatUids
+        && d.memberUids == r.memberUids
+        && ('initialSeatUids' in r)
         && ('initialSeatUids' in d)
-        && d.initialSeatUids == resource.data.initialSeatUids;
+        && d.initialSeatUids == r.initialSeatUids;
     }
 
     function isValidRoomStatusTransition() {
-      let prevStatus = resource.data.status;
-      let nextStatus = request.resource.data.status;
+      let r = resource.data;
       let d = request.resource.data;
-      let changed = d.diff(resource.data).affectedKeys();
+      let prevStatus = r.status;
+      let nextStatus = d.status;
+      let changed = d.diff(r).affectedKeys();
 
       return (
         // 1. lobby -> lobby（入退出・プロフィール・ハートビートのみ更新可）
         (prevStatus == 'lobby' && nextStatus == 'lobby'
           && (!('initialSeatUids' in d) || d.initialSeatUids == null)
-          && isValidSeatArray(d.seatUids, resource.data.hostUid, resource.data.playerCount)
           && changed.hasOnly([
             'seatUids', 'memberUids', 'seatNames', 'seatIsHuman',
             'seatProfilesJson', 'hostHeartbeat', 'updatedAt'
@@ -242,10 +244,9 @@ service cloud.firestore {
         (prevStatus == 'lobby' && nextStatus == 'playing'
           && ('initialSeatUids' in d)
           && d.initialSeatUids == d.seatUids
-          && isValidSeatArray(d.initialSeatUids, resource.data.hostUid, resource.data.playerCount)
           && allSeatProfilesExist(d.initialSeatUids)
           && (!changed.hasAny(['scores', 'kyotaku'])
-              || isValidScoresAndKyotaku(d, resource.data.playerCount))
+              || isValidScoresAndKyotaku(d, r.playerCount))
           && changed.hasOnly([
             'status', 'seatUids', 'memberUids', 'initialSeatUids',
             'seatNames', 'seatIsHuman', 'seatProfilesJson',
@@ -263,7 +264,7 @@ service cloud.firestore {
         (prevStatus == 'playing' && nextStatus == 'playing'
           && isSeatInfoUnchanged()
           && (!changed.hasAny(['scores', 'kyotaku'])
-              || isValidScoresAndKyotaku(d, resource.data.playerCount))
+              || isValidScoresAndKyotaku(d, r.playerCount))
           && changed.hasOnly([
             'seatNames', 'seatIsHuman', 'seatProfilesJson',
             'hostHeartbeat', 'scores', 'kyotaku', 'updatedAt'
@@ -272,7 +273,7 @@ service cloud.firestore {
         // 5. playing -> finished（終局確定・点数保存則必須・座席情報変更禁止）
         (prevStatus == 'playing' && nextStatus == 'finished'
           && isSeatInfoUnchanged()
-          && isValidScoresAndKyotaku(d, resource.data.playerCount)
+          && isValidScoresAndKyotaku(d, r.playerCount)
           && changed.hasOnly([
             'status', 'scores', 'kyotaku', 'roundResult',
             'hostHeartbeat', 'finishedAt', 'updatedAt'
@@ -302,18 +303,19 @@ service cloud.firestore {
     }
 
     function isValidRoomUpdate() {
+      let r = resource.data;
       let d = request.resource.data;
       return isSignedIn()
-        && resource.data.hostUid == request.auth.uid
-        && d.roomCode == resource.data.roomCode
-        && d.hostUid == resource.data.hostUid
-        && d.playerCount == resource.data.playerCount
-        && (!('gameMode' in resource.data) || d.gameMode == resource.data.gameMode)
-        && (!('createdAt' in resource.data) || d.createdAt == resource.data.createdAt)
+        && r.hostUid == request.auth.uid
+        && d.roomCode == r.roomCode
+        && d.hostUid == r.hostUid
+        && d.playerCount == r.playerCount
+        && (!('gameMode' in r) || d.gameMode == r.gameMode)
+        && (!('createdAt' in r) || d.createdAt == r.createdAt)
         && hasNoForbiddenRoomFields()
         && hasNoServerManagedMutation()
         && isValidOptionalRoomMetadata(d)
-        && isValidSeatArray(d.seatUids, resource.data.hostUid, resource.data.playerCount)
+        && isValidSeatArray(d.seatUids, r.hostUid, r.playerCount)
         && isConsistentMemberUids(d.seatUids, d.memberUids)
         && isValidRoomStatusTransition();
     }
