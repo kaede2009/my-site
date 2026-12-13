@@ -656,17 +656,20 @@ describe('5. チャット ID衝突対策・Lazy Migration・旧履歴(alice_bob)
         participants: ['a_b', 'c'],
       })
     );
-        await assertFails(
-      setDoc(doc(abDb, 'chats', 'a_b~c'), {        participants: ['a_b', 'no_such_user'],
+            // 存在しないユーザーとのチャット作成は拒否
+    await assertFails(
+      setDoc(doc(abDb, 'chats', 'a_b~no_such_user'), {
+        participants: ['a_b', 'no_such_user'],
       })
     );
+
+    // 余計なフィールドを含むチャット作成は拒否
     await assertFails(
-     setDoc(doc(abDb, 'chats', 'a_b~c'), {
+      setDoc(doc(abDb, 'chats', 'a_b~c'), {
         participants: ['a_b', 'c'],
         unexpectedField: 'not allowed',
       })
-    );
-    
+    );    
     await assertSucceeds(
       setDoc(doc(abDb, 'chats', 'a_b~c'), {
         participants: ['a_b', 'c'],
