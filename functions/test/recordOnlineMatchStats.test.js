@@ -1,8 +1,65 @@
+
 process.env.FUNCTIONS_EMULATOR = 'true';
 process.env.FIRESTORE_EMULATOR_HOST = process.env.FIRESTORE_EMULATOR_HOST || '127.0.0.1:8080';
 process.env.FIREBASE_AUTH_EMULATOR_HOST = process.env.FIREBASE_AUTH_EMULATOR_HOST || '127.0.0.1:9099';
 process.env.FUNCTIONS_EMULATOR_HOST = process.env.FUNCTIONS_EMULATOR_HOST || '127.0.0.1:5001';
 process.env.GCLOUD_PROJECT = process.env.GCLOUD_PROJECT || 'demo-majong-test';
+
+(function assertSafeEmulatorEnvironment() {
+  const allowedProjectId = 'demo-majong-test';
+  const gcloudProject = process.env.GCLOUD_PROJECT;
+  const googleCloudProject = process.env.GOOGLE_CLOUD_PROJECT;
+
+  if (gcloudProject !== allowedProjectId) {
+    throw new Error(
+      `[SAFETY ABORT] 想定外の GCLOUD_PROJECT="${gcloudProject}" が指定されました。テストは "${allowedProjectId}" でのみ実行できます。`
+    );
+  }
+
+  if (googleCloudProject && googleCloudProject !== allowedProjectId) {
+    throw new Error(
+      `[SAFETY ABORT] 想定外の GOOGLE_CLOUD_PROJECT="${googleCloudProject}" が検出されました。本番環境への誤接続を防ぐため中止します。`
+    );
+  }
+
+  if (process.env.FIREBASE_CONFIG !== undefined) {
+    let cfg;
+    try {
+      cfg = JSON.parse(process.env.FIREBASE_CONFIG);
+    } catch (err) {
+      throw new Error(
+        `[SAFETY ABORT] FIREBASE_CONFIG の JSON 解析に失敗しました: ${err.message}`
+      );
+    }
+
+    if (!cfg || typeof cfg !== 'object' || cfg.projectId !== allowedProjectId) {
+      throw new Error(
+        `[SAFETY ABORT] FIREBASE_CONFIG.projectId="${cfg?.projectId}" がテスト用ID "${allowedProjectId}" と一致しません。`
+      );
+    }
+  }
+
+  const isLocalHost = (host) =>
+    typeof host === 'string' && /^(127\.0\.0\.1|localhost):\d+$/.test(host);
+
+  if (!isLocalHost(process.env.FIRESTORE_EMULATOR_HOST)) {
+    throw new Error(
+      `[SAFETY ABORT] FIRESTORE_EMULATOR_HOST="${process.env.FIRESTORE_EMULATOR_HOST}" がローカルEmulatorではありません。`
+    );
+  }
+
+  if (!isLocalHost(process.env.FIREBASE_AUTH_EMULATOR_HOST)) {
+    throw new Error(
+      `[SAFETY ABORT] FIREBASE_AUTH_EMULATOR_HOST="${process.env.FIREBASE_AUTH_EMULATOR_HOST}" がローカルEmulatorではありません。`
+    );
+  }
+
+  if (!isLocalHost(process.env.FUNCTIONS_EMULATOR_HOST)) {
+    throw new Error(
+      `[SAFETY ABORT] FUNCTIONS_EMULATOR_HOST="${process.env.FUNCTIONS_EMULATOR_HOST}" がローカルEmulatorではありません。`
+    );
+  }
+})();
 
 const { describe, it, before, after, beforeEach } = require('node:test');
 const assert = require('node:assert/strict');
@@ -67,6 +124,7 @@ async function clearEmulatorData() {
     method: 'DELETE',
   });
 }
+
 
 async function seedProfile(uid, customStats = null) {
   await db.collection('profiles').doc(uid).set({
