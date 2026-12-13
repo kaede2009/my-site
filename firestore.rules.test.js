@@ -19,8 +19,7 @@ const {
   Timestamp,
 } = require('firebase/firestore');
 
-const PROJECT_ID = 'majong-online-rules-test';
-
+const PROJECT_ID = 'demo-majong-test';
 let testEnv;
 
 function authedDb(uid) {
