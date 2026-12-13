@@ -9,7 +9,7 @@ if (!admin.apps.length) {
 }
 
 const db = admin.firestore();
-const { FieldValue, Timestamp } = admin.firestore;
+const { FieldValue, Timestamp } = require('firebase-admin/firestore');
 
 const IS_EMULATOR = process.env.FUNCTIONS_EMULATOR === 'true';
 const USER_ID_REGEX = /^[a-zA-Z0-9_-]{3,16}$/;
